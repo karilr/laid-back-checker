@@ -6,13 +6,14 @@ import math
 import shutil
 from pathlib import Path
 from datetime import datetime
-from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, Property, QStandardPaths, Signal
-from PySide6.QtGui import QPainter, QColor, QFont, QDesktopServices, QIcon, QPixmap, QImage, QPen
+from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, Property, QStandardPaths, Signal, QPoint, QPointF
+from PySide6.QtGui import QPainter, QColor, QFont, QDesktopServices, QIcon, QPixmap, QImage, QPen, QPolygonF, QLinearGradient
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QToolButton,
     QVBoxLayout, QHBoxLayout, QGridLayout, QStackedWidget, QSizePolicy,
     QDialog, QLineEdit, QComboBox, QDoubleSpinBox, QTextEdit, QFormLayout,
     QCheckBox, QMessageBox, QFileDialog, QScrollArea, QSplitter, QTableWidget,
+    QCalendarWidget, QAbstractSpinBox,
     QTableWidgetItem, QHeaderView, QDialogButtonBox, QInputDialog, QDateEdit, QLayout
 )
 from PySide6.QtCore import QUrl, QDate, QRectF
@@ -28,6 +29,103 @@ def resource_path(relative_path):
 
 def app_icon():
     return QIcon(str(resource_path("assets/app_icon.png")))
+
+
+class MountainBackground(QWidget):
+    """Lightweight vector mountain backdrop for the home screen."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        gradient = QLinearGradient(0, 0, 0, self.height())
+        gradient.setColorAt(0, QColor("#202520"))
+        gradient.setColorAt(1, QColor("#111411"))
+        painter.fillRect(self.rect(), gradient)
+        w, h = self.width(), self.height()
+        back = QPolygonF([
+            QPointF(w * .34, h * .55), QPointF(w * .48, h * .27),
+            QPointF(w * .58, h * .46), QPointF(w * .70, h * .18),
+            QPointF(w * .91, h * .55), QPointF(w, h * .68),
+            QPointF(w, h), QPointF(0, h), QPointF(0, h * .73)
+        ])
+        painter.setBrush(QColor("#293329"))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawPolygon(back)
+        front = QPolygonF([
+            QPointF(0, h * .78), QPointF(w * .22, h * .53),
+            QPointF(w * .37, h * .69), QPointF(w * .55, h * .48),
+            QPointF(w * .74, h * .72), QPointF(w, h * .56),
+            QPointF(w, h), QPointF(0, h)
+        ])
+        painter.setBrush(QColor("#1d261e"))
+        painter.drawPolygon(front)
+        painter.end()
+
+
+class WholeFieldDateEdit(QDateEdit):
+    """Date field that opens its calendar when any part of the field is clicked."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setCalendarPopup(False)
+        self.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self._calendar_popup = None
+        self.lineEdit().setReadOnly(True)
+        self.lineEdit().installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if obj is self.lineEdit() and event.type() == event.Type.MouseButtonPress:
+            self.open_calendar()
+            return True
+        return super().eventFilter(obj, event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.open_calendar()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def open_calendar(self):
+        if self._calendar_popup is not None:
+            if self._calendar_popup.isVisible():
+                self._calendar_popup.close()
+                return
+            self._calendar_popup.deleteLater()
+            self._calendar_popup = None
+
+        popup = QDialog(self, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+        popup.setObjectName("dateCalendarPopup")
+        popup.setStyleSheet("""
+            QDialog#dateCalendarPopup { background:#1e251f; border:1px solid #465044; border-radius:10px; }
+            QCalendarWidget QWidget { background:#1e251f; color:#e8e9e1; }
+            QCalendarWidget QToolButton { color:#e8e9e1; background:#283229; border:0; padding:6px; }
+            QCalendarWidget QAbstractItemView { background:#171b17; color:#e8e9e1;
+                selection-background-color:#71845a; selection-color:#ffffff; }
+        """)
+        layout = QVBoxLayout(popup)
+        layout.setContentsMargins(6, 6, 6, 6)
+        calendar = QCalendarWidget(popup)
+        calendar.setGridVisible(False)
+        calendar.setNavigationBarVisible(True)
+        calendar.setMinimumDate(self.minimumDate())
+        calendar.setMaximumDate(self.maximumDate())
+        calendar.setSelectedDate(self.date())
+        calendar.clicked.connect(self._select_date)
+        layout.addWidget(calendar)
+        self._calendar_popup = popup
+        popup.adjustSize()
+        popup.move(self.mapToGlobal(QPoint(0, self.height() + 3)))
+        popup.show()
+
+    def _select_date(self, selected_date):
+        self.setDate(selected_date)
+        if self._calendar_popup is not None:
+            self._calendar_popup.close()
+
 
 # (icon, label, stacked-page index). Home is intentionally accessed only by the logo.
 NAV_ITEMS = [
@@ -48,7 +146,7 @@ class NavButton(QPushButton):
         self.index = index
         self.expanded = False
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(48)
+        self.setFixedHeight(54)
         self.setObjectName("navButton")
         self.setToolTip(label)
         self.clicked.connect(lambda: callback(index))
@@ -1716,8 +1814,7 @@ class WeatherCrosscheck(QWidget):
         for name, lat, lon, alt, kind in self.LOCATIONS:
             self.place.addItem(f"{name} · {kind}", (name, lat, lon, alt, kind))
         self.place.setMinimumWidth(180)
-        self.date_pick = QDateEdit()
-        self.date_pick.setCalendarPopup(True)
+        self.date_pick = WholeFieldDateEdit()
         self.date_pick.setDisplayFormat("yyyy-MM-dd")
         today = QDate.currentDate()
         self.date_pick.setDate(today)
@@ -1728,16 +1825,26 @@ class WeatherCrosscheck(QWidget):
         self.fav = QPushButton("☆ 즐겨찾기")
         self.fav.setObjectName("secondaryButton")
 
+        self.model_pick = QComboBox()
+        self.model_pick.addItem("유럽 · ECMWF", "ECMWF IFS")
+        self.model_pick.addItem("미국 · NOAA", "NOAA GFS")
+        self.model_pick.addItem("독일 · DWD", "DWD ICON")
+        self.model_pick.setMinimumWidth(150)
+        self.model_pick.setToolTip("기본 예보 화면에 표시할 모델을 선택합니다.")
+        self.model_pick.currentIndexChanged.connect(self.render_cached_forecast)
+
         self.triple_btn = QPushButton("트리플 체킹")
         self.triple_btn.setObjectName("secondaryButton")
-        self.triple_btn.setToolTip("이미 불러온 유럽·미국·독일 3개 모델의 예보를 한 화면에서 비교합니다.")
+        self.triple_btn.setCheckable(True)
+        self.triple_btn.setToolTip("불러온 3개 모델 자료를 간소 비교 화면으로 전환합니다. 추가 API를 호출하지 않습니다.")
+        self.triple_mode = False
         self.cached_results = None
         self.cached_indexes = None
         self.cached_times = None
         self.cached_requested_name = ""
         self.cached_start = None
         self.cached_end = None
-        self.triple_btn.clicked.connect(self.load_triple_check)
+        self.triple_btn.toggled.connect(self.set_triple_mode)
         self.fetch = QPushButton("예보 불러오기")
         self.fetch.setObjectName("primaryButton")
         self.fetch.clicked.connect(self.load_forecast)
@@ -1753,7 +1860,8 @@ class WeatherCrosscheck(QWidget):
 
         row2 = QHBoxLayout()
         row2.setSpacing(8)
-        row2.addWidget(QLabel("비교 방식"))
+        row2.addWidget(QLabel("표시 모델"))
+        row2.addWidget(self.model_pick)
         row2.addWidget(self.triple_btn)
         row2.addStretch(1)
         row2.addWidget(self.fetch)
@@ -1787,11 +1895,17 @@ class WeatherCrosscheck(QWidget):
         self.fav.clicked.connect(self.toggle_favorite)
         self.update_favorite_button()
 
-    def load_triple_check(self):
-        # This only changes the view; it reuses the three model responses already fetched.
-        if not self.cached_results:
-            self.status.setText("먼저 '예보 불러오기'를 눌러 세 모델의 자료를 가져와 주세요.")
+    def set_triple_mode(self, enabled):
+        # View-only toggle: never starts a worker or makes a network request.
+        if enabled and (not self.cached_results or not self.cached_times):
+            self.triple_btn.blockSignals(True)
+            self.triple_btn.setChecked(False)
+            self.triple_btn.blockSignals(False)
+            self.status.setText("먼저 '예보 불러오기'를 눌러 3개 모델의 자료를 받아주세요.")
             return
+        self.triple_mode = bool(enabled)
+        self.triple_btn.setText("기본 보기" if self.triple_mode else "트리플 체킹")
+        self.model_pick.setEnabled(not self.triple_mode)
         self.render_cached_forecast()
 
     def load_favorites(self):
@@ -1832,6 +1946,8 @@ class WeatherCrosscheck(QWidget):
         self.update_favorite_button()
 
     def load_forecast(self):
+        if self.triple_btn.isChecked():
+            self.triple_btn.setChecked(False)
         self._start_forecast()
 
     def _start_forecast(self):
@@ -1898,16 +2014,18 @@ class WeatherCrosscheck(QWidget):
         self.cached_requested_name, self.cached_start, self.cached_end = requested_name, start, end
         self.render_cached_forecast()
 
-    def _weather_summary(self, stamp):
-        """Return one compact weather label using the available model codes."""
+    def _weather_summary(self, stamp, models=None):
+        """Return a compact icon/label from the selected model(s)."""
         model_categories = []
+        models = list(models) if models is not None else list(self.cached_results or {})
         priority = {"맑음": 0, "흐림": 1, "비": 2, "눈": 3, "천둥": 4}
         icons = {"맑음": "☀", "흐림": "☁", "비": "☂", "눈": "❄", "천둥": "⚡"}
         snow_codes = {71, 73, 75, 77, 85, 86}
         rain_codes = {51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82}
         thunder_codes = {95, 96, 97, 99}
 
-        for model, data in self.cached_results.items():
+        for model in models:
+            data = self.cached_results.get(model, {})
             hourly = data.get("hourly", {})
             idx = self.cached_indexes.get(model, {}).get(stamp)
             if idx is None:
@@ -1960,9 +2078,12 @@ class WeatherCrosscheck(QWidget):
             return
 
         from datetime import datetime
-        results, indexes, stamps = self.cached_results, self.cached_indexes, self.cached_times
+
+        results = self.cached_results
+        indexes = self.cached_indexes
+        stamps = self.cached_times
         model_order = ["ECMWF IFS", "NOAA GFS", "DWD ICON"]
-        models = model_order
+        available_models = [model for model in model_order if model in results]
         model_labels = {"ECMWF IFS": "ECMWF", "NOAA GFS": "NOAA", "DWD ICON": "DWD"}
         fields = [
             ("temperature_2m", "기온", "°C"),
@@ -1973,9 +2094,23 @@ class WeatherCrosscheck(QWidget):
             ("relative_humidity_2m", "습도", "%"),
             ("snowfall", "적설", "cm"),
         ]
+
+        if self.triple_mode:
+            models = available_models
+        else:
+            selected = self.model_pick.currentData()
+            if selected not in available_models:
+                selected = available_models[0]
+                idx = self.model_pick.findData(selected)
+                if idx >= 0:
+                    self.model_pick.blockSignals(True)
+                    self.model_pick.setCurrentIndex(idx)
+                    self.model_pick.blockSignals(False)
+            models = [selected]
+
         headers = ["시간", "날씨"] + [f"{label} ({unit})" for _, label, unit in fields]
         self.table.setUpdatesEnabled(False)
-        self.table.clear()
+        self.table.clearContents()
         self.table.setColumnCount(len(headers))
         self.table.setHorizontalHeaderLabels(headers)
         self.table.setRowCount(len(stamps))
@@ -1983,78 +2118,98 @@ class WeatherCrosscheck(QWidget):
         for row, stamp in enumerate(stamps):
             dt = datetime.fromisoformat(stamp)
             self.table.setItem(row, 0, QTableWidgetItem(dt.strftime("%m/%d  %H:%M")))
-            weather_item = QTableWidgetItem(self._weather_summary(stamp))
-            weather_item.setToolTip("유럽·미국·독일 모델의 날씨 코드를 종합한 대표 표시입니다.")
+            weather_item = QTableWidgetItem(self._weather_summary(stamp, models))
+            weather_item.setToolTip("선택된 모델" if not self.triple_mode else "유럽·미국·독일 모델의 날씨 코드를 종합한 참고 표시입니다.")
             self.table.setItem(row, 1, weather_item)
 
             for col, (key, label, unit) in enumerate(fields, start=2):
-                lines = []
-                raw_values = []
+                values_for_models = []
                 for model in models:
                     hourly = results.get(model, {}).get("hourly", {})
                     idx = indexes.get(model, {}).get(stamp)
                     values = hourly.get(key, [])
-                    value = (
-                        values[idx]
-                        if isinstance(values, list) and idx is not None and idx < len(values)
-                        else None
-                    )
-                    raw_values.append(value)
+                    value = values[idx] if isinstance(values, list) and idx is not None and idx < len(values) else None
+                    values_for_models.append((model, value))
+
+                if self.triple_mode:
+                    lines = []
+                    tips = []
+                    for model, value in values_for_models:
+                        short = model_labels.get(model, model)
+                        if isinstance(value, (int, float)):
+                            rendered = f"{value:.2f}" if key == "precipitation" else f"{value:.1f}"
+                            lines.append(f"{short}  {rendered}")
+                            tips.append(f"{model}: {rendered} {unit}")
+                        else:
+                            lines.append(f"{short}  —")
+                            tips.append(f"{model}: 자료 없음")
+                    item = QTableWidgetItem("\n".join(lines))
+                    item.setToolTip("\n".join(tips))
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                else:
+                    model, value = values_for_models[0]
                     if isinstance(value, (int, float)):
                         rendered = f"{value:.2f}" if key == "precipitation" else f"{value:.1f}"
-                        lines.append(f"{model_labels.get(model, model)}  {rendered}")
+                        text = rendered
+                        tip = f"{model}: {rendered} {unit}"
                     else:
-                        lines.append(f"{model_labels.get(model, model)}  —")
-
-                item = QTableWidgetItem("\\n".join(lines))
-                item.setToolTip(
-                    "\\n".join(
-                        f"{model}: {value if value is not None else '자료 없음'} {unit}"
-                        for model, value in zip(models, raw_values)
-                    )
-                )
-                item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter)
+                        text = "—"
+                        tip = f"{model}: 자료 없음"
+                    item = QTableWidgetItem(text)
+                    item.setToolTip(tip)
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 self.table.setItem(row, col, item)
 
-            self.table.setRowHeight(row, 76)
+            self.table.setRowHeight(row, 82 if self.triple_mode else 46)
 
         header = self.table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.setColumnWidth(0, 118)
-        self.table.setColumnWidth(1, 82)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setMinimumSectionSize(108)
+        header.setDefaultSectionSize(138 if self.triple_mode else 128)
+        header.setStretchLastSection(False)
+        self.table.setColumnWidth(0, 132)
+        self.table.setColumnWidth(1, 102)
+        for col in range(2, len(headers)):
+            self.table.setColumnWidth(col, 142 if self.triple_mode else 132)
+
         self.table.verticalHeader().setVisible(False)
         self.table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
         self.table.setVerticalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.table.setWordWrap(False)
+        self.table.setWordWrap(self.triple_mode)
         self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(False)
         self.table.setStyleSheet("""
-            QTableWidget#weatherTable { background:#1b211c; color:#e5e8de; border:1px solid #354036;
-                border-radius:12px; gridline-color:transparent; selection-background-color:#394a38; }
-            QHeaderView::section { background:#283229; color:#bfc9b8; padding:11px 7px;
-                border:0; border-bottom:1px solid #455044; font-size:11px; font-weight:600; }
-            QTableWidget::item { padding:7px 5px; border-bottom:1px solid #303a31; }
+            QTableWidget#weatherTable {
+                background:#1b211c; color:#e5e8de; border:1px solid #354036;
+                border-radius:12px; gridline-color:transparent;
+                selection-background-color:#394a38; font-size:12px;
+            }
+            QHeaderView::section {
+                background:#283229; color:#bfc9b8; padding:12px 8px;
+                border:0; border-bottom:1px solid #455044;
+                font-size:12px; font-weight:600;
+            }
+            QTableWidget::item { padding:8px 7px; border-bottom:1px solid #303a31; }
         """)
-        for row in range(len(stamps)):
-            for col in range(len(headers)):
-                item = self.table.item(row, col)
-                if item:
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter)
-
         self.table.setUpdatesEnabled(True)
+
+        models_text = "3개 모델 트리플 체킹" if self.triple_mode else f"{model_labels.get(models[0], models[0])} 단일 모델"
         self.status.setText(
-            f"{self.cached_requested_name} · 3개 모델 트리플 체킹 · "
+            f"{self.cached_requested_name} · {models_text} · "
             f"{self.cached_start:%Y-%m-%d} 04:00 ~ {self.cached_end:%m-%d} 04:00"
         )
-        self.source.setText(
-            "각 항목은 위에서부터 유럽 ECMWF · 미국 NOAA · 독일 DWD 예보입니다. "
-            "날씨 아이콘은 세 모델의 날씨 코드를 종합한 참고 표시입니다. "
-            "별도 강수 API를 호출하지 않고 동일한 예보 응답을 사용합니다. · Open-Meteo · CC BY 4.0"
-        )
+        if self.triple_mode:
+            self.source.setText(
+                "각 수치 칸에 유럽 ECMWF · 미국 NOAA · 독일 DWD 순서로 표시합니다. "
+                "이미 불러온 응답만 사용하며 트리플 체킹 전환 시 추가 API를 호출하지 않습니다. · Open-Meteo · CC BY 4.0"
+            )
+        else:
+            self.source.setText(
+                f"현재 표시: {model_labels.get(models[0], models[0])} 단일 모델. "
+                "트리플 체킹을 누르면 불러온 세 모델을 추가 API 없이 비교합니다. · Open-Meteo · CC BY 4.0"
+            )
 
 
 class RestrictionMap(QWidget):
@@ -2490,30 +2645,77 @@ class KoreaMapCanvas(QWidget):
 
 
 class CampingGuide(QWidget):
-    """Searchable glossary for common backpacking and camping terms."""
-    TERMS = [
-        ("R-value", "수면 매트의 단열 성능을 나타내는 값입니다. 일반적으로 높을수록 지면으로 빠져나가는 열을 줄이는 데 유리합니다."),
-        ("Comfort 온도", "ISO 침낭 시험에서 표준 여성 모델이 편안하게 잘 수 있다고 평가되는 기준 온도입니다. 모든 사람에게 보장되는 온도는 아닙니다."),
-        ("Limit 온도", "표준 남성 모델이 웅크린 자세로 추위를 견딜 수 있는 하한 기준입니다. 편안한 수면 온도로 받아들이면 안 됩니다."),
-        ("Extreme 온도", "극한 조건에서의 위험 기준에 가까운 시험 지표입니다. 실제 야영을 계획할 때 목표 온도로 사용하면 안 됩니다."),
-        ("필파워 (Fill Power)", "다운이 부풀어 오르는 정도를 나타내는 지표입니다. 필파워만으로 침낭의 전체 보온력이 결정되지는 않으며 충전량과 구조도 중요합니다."),
-        ("충전량", "침낭이나 의류 안에 들어간 다운 또는 합성 충전재의 무게입니다. 같은 필파워라도 충전량이 많으면 보온 성능이 달라질 수 있습니다."),
-        ("로프트 (Loft)", "다운이나 충전재가 부풀어 만들어내는 두께와 공기층입니다. 공기층은 열이 빠져나가는 것을 줄이는 데 도움을 줍니다."),
-        ("쉘터 (Shelter)", "텐트, 타프, 비박 색 등 외부 바람과 날씨로부터 몸과 장비를 보호하는 공간 또는 장비를 말합니다."),
-        ("결로", "따뜻하고 습한 공기가 차가운 표면을 만나 수증기가 물방울로 바뀌는 현상입니다. 침낭과 의류가 젖지 않도록 환기와 수분 관리가 중요합니다."),
-        ("이슬점", "공기가 냉각되어 수증기가 물방울로 응결하기 시작하는 온도입니다. 결로 가능성을 이해할 때 참고합니다."),
-        ("레이어링 (Layering)", "기능이 다른 옷을 여러 겹 겹쳐 입는 방식입니다. 기온과 활동량에 따라 겹을 추가하거나 벗어 체온과 땀을 관리합니다."),
-        ("돌풍", "짧은 시간 동안 평균 풍속보다 강하게 부는 바람입니다. 순간적인 바람 변화와 쉘터의 안정성을 판단할 때 참고합니다."),
-        ("강수확률과 강수량", "강수확률은 특정 시간·지역에 강수가 발생할 가능성이고, 강수량은 예상되는 물의 양입니다. 두 값은 서로 다른 정보입니다."),
-        ("적설", "눈이 쌓이는 정도를 나타내는 예보 항목입니다. 적설량과 강수량은 단위와 의미가 다르므로 구분해서 확인합니다."),
-        ("패킹 부피", "장비를 수납했을 때 차지하는 대략적인 공간입니다. 치수로 계산한 부피는 실제 압축 형태나 빈 공간 때문에 실측 부피와 다를 수 있습니다."),
-        ("3계절·4계절 장비", "주로 사용하는 계절과 환경을 구분하는 일반적인 제품 분류입니다. 모든 브랜드에 공통으로 적용되는 엄격한 성능 등급은 아닙니다."),
-        ("체감온도", "기온뿐 아니라 바람 등으로 사람이 느끼는 추위나 더위를 표현한 지표입니다. 침낭 안의 실제 수면 온도와 동일한 값은 아닙니다."),
-        ("그라운드시트", "텐트 바닥 아래에 까는 보호용 시트입니다. 바닥 오염과 마찰을 줄이는 데 도움을 주지만, 일반적으로 매트의 단열 성능을 대체하지는 않습니다."),
-    ]
+    """Three-category glossary for practical camping and equipment terminology."""
+    CATEGORIES = {
+        "캠핑 용어": [
+            ("글램핑", "글래머러스 캠핑(glamorous camping)의 줄임말로, 침대·가구·냉난방·전기·수도 등 편의시설을 갖춘 숙박형 캠핑입니다. 장비를 직접 준비하지 않아도 즐길 수 있지만, 일반 캠핑보다 이용 요금이 높은 편입니다. 시설은 장소마다 다릅니다."),
+            ("오캠", "오토캠핑의 줄임말입니다. 자동차로 캠핑 장소까지 이동하고, 차량으로 장비를 운반하는 캠핑 방식입니다."),
+            ("모캠", "모터사이클 캠핑의 줄임말입니다. 오토바이에 장비를 싣고 캠핑장이나 허용된 야영 장소로 이동합니다. 도보 백패킹보다 많은 짐을 실을 수 있는 경우가 있지만, 적재 중량과 주행 안전을 고려해야 합니다."),
+            ("솔캠", "솔로 캠핑의 줄임말로, 혼자 떠나는 캠핑을 말합니다. 장비 무게뿐 아니라 비상 연락, 기상 변화, 이동 경로도 미리 확인하는 것이 좋습니다."),
+            ("미즈캠", "엄마들이 아이들과 함께 떠나는 캠핑을 가리키는 표현입니다. 보통 배우자 없이 엄마와 아이들끼리 캠핑하는 상황을 뜻합니다."),
+            ("백패킹", "필요한 장비를 배낭에 모두 수납하고 도보로 이동해 야외에서 숙박하는 활동입니다. 무게와 부피를 줄이는 장비 구성이 중요합니다."),
+            ("비박", "산행이나 트레킹 중 야외에서 밤을 보내는 것을 말합니다. 텐트 없이 숙영하는 상황을 가리키기도 하지만, 사용 맥락에 따라 간이 쉘터를 이용한 숙박까지 포함하기도 합니다. 사전 계획과 장소 규정, 기상·저체온 위험을 확인해야 합니다."),
+            ("노지", "정식 캠핑장 시설이 없는 야외 장소를 뜻하는 캠핑 용어입니다. 모든 야외 장소에서 야영할 수 있는 것은 아니므로 사유지 여부와 출입·취사·야영 금지 규정을 먼저 확인해야 합니다."),
+            ("사이트", "캠핑장에서 텐트와 장비를 설치하는 구역이나 자리입니다. 사이트 크기와 바닥 형태, 전기 사용 가능 여부 등을 예약 전에 확인하면 좋습니다."),
+            ("차박", "자동차 안에서 잠을 자며 즐기는 캠핑입니다. 환기와 배기가스 유입 방지, 평탄한 주차 위치, 시동·난방 장치 사용에 주의해야 합니다."),
+            ("피칭", "텐트나 타프 등의 장비를 펼쳐 설치하고 세팅하는 작업입니다. 보통 텐트를 설치하는 상황에서 많이 쓰며, 바람 방향과 지면 상태를 확인한 뒤 고정합니다."),
+            ("펙다운", "팩(peg)을 지면에 박아 텐트나 타프의 스트링과 구조물을 고정하는 작업입니다. 지면과 팩 종류에 맞는 방법을 사용해야 합니다."),
+            ("매너타임", "캠핑장에서 정한 야간 소음 자제 시간입니다. 시간은 캠핑장마다 다르므로 안내 규정을 확인하고, 대화·음악·차량 소음을 줄이는 것이 기본입니다."),
+            ("불멍", "화로나 난로의 불꽃을 바라보며 쉬는 활동을 뜻하는 표현입니다. 불을 사용할 수 있는 지정 장소와 장비를 이용하고, 자리를 비울 때는 완전히 끄는 등 화재 예방이 필요합니다."),
+            ("바닥공사", "텐트를 설치하기 전에 바닥을 정리하는 작업을 말합니다. 돌이나 나뭇가지를 치우고 평탄하게 만들며, 필요하면 그라운드시트와 매트로 습기·냉기를 줄입니다. 눈을 이용해 바람을 막는 경우에는 환기구를 막지 않도록 주의해야 합니다."),
+            ("전세", "캠핑장에 다른 이용객이 거의 없어 마치 사이트 전체를 혼자 빌린 것 같다는 뜻의 속어입니다. '전세 캠핑'처럼 표현합니다."),
+            ("테트리스", "차량이나 배낭에 많은 캠핑 장비를 빈틈없이 효율적으로 수납하는 일을 말합니다. 블록을 맞추는 게임 테트리스에 빗댄 표현입니다."),
+            ("데크", "캠핑장 사이트 바닥을 나무판 등으로 만든 시설입니다. 흙바닥보다 지면의 진흙이나 벌레를 피하기 쉽지만, 일반 팩을 박을 수 없는 경우가 많아 데크 전용 팩이나 고정 방식을 사용해야 합니다."),
+        ],
+        "장비 용어": [
+            ("그라운드 시트", "텐트를 설치하기 전에 바닥 아래에 까는 보호용 방수·방오 시트입니다. 텐트 바닥의 마찰과 오염을 줄이고 물이 스며드는 것을 어느 정도 막아 줍니다. 풋프린트(footprint)라고 부르는 제품도 있습니다. 텐트 바닥보다 바깥으로 많이 튀어나오면 빗물이 고일 수 있으니 크기를 맞춰 설치합니다."),
+            ("펙", "텐트나 타프를 지면에 고정하는 전용 말뚝입니다. 일반 팩은 망치로 땅에 박고, 데크에서는 나사형 데크 팩이나 틈에 끼워 돌려 고정하는 오징어 팩 등을 사용합니다. 데크 구조와 캠핑장 규정에 맞는 제품을 선택해야 합니다."),
+            ("돔 텐트", "폴대를 교차해 둥근 돔 형태로 세우는 텐트입니다. 자립성이 좋은 제품이 많지만, 설치 방식과 내풍성은 폴 구조와 제품 설계에 따라 다릅니다."),
+            ("로우 체어", "좌면과 다리가 낮아 지면에 가깝게 앉는 의자입니다. 낮은 테이블과 함께 사용하기 좋습니다."),
+            ("하이 체어", "좌면과 다리가 높아 일반 높이의 테이블과 함께 쓰기 좋은 의자입니다. 앉고 일어나기 편하고 조리나 화로 주변 작업에 유리할 수 있습니다."),
+            ("릴선", "캠핑장 배전함의 전기를 사이트까지 끌어오는 연장 케이블 릴입니다. 전기를 사용할 수 있는 캠핑장인지 먼저 확인하고, 과열을 막기 위해 사용 전 케이블을 충분히 풀어 정격 용량과 방수 조건을 지켜야 합니다."),
+            ("벤틸", "벤틸레이션(ventilation)의 줄임말로, 텐트 내부 공기를 순환시키고 습기를 배출하도록 만든 환기구입니다. 결로를 줄이는 데 도움이 되지만 강풍·강수 상황에서는 개방 정도를 조절해야 합니다."),
+            ("스토브", "야외 취사용 버너를 뜻합니다. 이소부탄 계열 가스 카트리지를 사용하는 제품이 많고, 일부는 부탄 캔을 사용합니다. 연료 규격과 버너 호환성을 확인하고, 일산화탄소와 화재 위험 때문에 텐트 안이나 밀폐된 공간에서는 사용하지 않습니다."),
+            ("이너", "더블월 텐트에서 플라이 안쪽에 설치하는 내부 텐트입니다. 메쉬(모기장) 부분이 있어 통풍과 벌레 차단에 도움이 됩니다. 메쉬 위주의 이너는 비바람과 프라이버시를 충분히 보호하지 못하므로 단독 사용에 적합하지 않을 수 있습니다."),
+            ("플라이", "이너 텐트 바깥에 덮는 외피입니다. 비와 바람을 막고 외부 시선으로부터 내부를 가려 줍니다. 텐트 구조에 따라 바닥이 있는 형태와 없는 형태가 있습니다."),
+            ("심실링", "원단을 봉제한 솔기에서 물이 스며들지 않도록 방수 테이프를 붙이거나 실링제를 바르는 처리입니다. 사용과 보관 상태에 따라 접착·코팅이 손상될 수 있어 주기적으로 확인해야 합니다."),
+            ("쉘터", "비와 바람, 햇빛 등을 막아 주는 야외용 공간 구조물입니다. 바닥이 없는 플로어리스 텐트나 타프형 쉘터도 포함합니다. 쉘터마다 방풍·방수·환기 성능은 다릅니다."),
+            ("스커트", "텐트 외피 하단 둘레에 달린 천으로, 지면과 텐트 사이로 들어오는 바람이나 눈을 줄여 줍니다. 눈이나 흙으로 덮을 때는 환기구를 막거나 구조물에 무리가 가지 않도록 주의합니다."),
+            ("매트", "잠잘 때 몸 아래에 깔아 지면으로 빠져나가는 열을 줄이고 바닥의 요철을 완화하는 장비입니다. 발포 매트, 스스로 부풀어 오르는 자충 매트, 공기를 주입하는 에어매트 등이 있습니다. R-value가 높을수록 일반적으로 단열 성능이 높습니다."),
+            ("침낭", "몸을 감싸 체온이 빠져나가는 것을 줄여 주는 보온 침구입니다. 머리까지 감싸는 머미형과 사각형 등이 있으며, 형태뿐 아니라 충전재·충전량·구조·온도 등급을 함께 확인해야 합니다."),
+            ("코펠", "야외 취사용 냄비·프라이팬·컵 등을 겹쳐 수납할 수 있게 만든 조리 세트입니다. '쿠커(cook set)'라고 부르는 제품도 있습니다. 코펠은 국내에서 널리 쓰이는 야외 조리 세트 명칭입니다."),
+            ("타프", "햇빛과 비를 막기 위해 폴과 스트링으로 설치하는 넓은 천막 형태의 장비입니다. 텐트 앞에 그늘이나 생활 공간을 만들 때도 사용합니다."),
+            ("화로대", "장작이나 숯을 태울 때 사용하는 받침형 화기 장비입니다. 지정된 화기 사용 장소와 규정을 확인하고, 바닥 보호판을 사용하며 완전히 소화해야 합니다. 노지라고 해서 임의로 불을 피워도 되는 것은 아닙니다."),
+            ("화목난로", "장작을 연료로 사용하는 난로로, 전용 연통과 스토브잭이 설계된 텐트에서 사용하기도 합니다. 일산화탄소 중독과 화재 위험이 크므로 전용 장비·연통·환기·일산화탄소 경보기 등 제조사 안전 지침을 반드시 따라야 합니다. 일반 텐트에 임의로 설치하면 안 됩니다."),
+            ("야전침대", "다리와 프레임으로 바닥에서 몸을 띄워 사용하는 접이식 침대입니다. 지면과 거리를 둘 수 있지만 부피와 무게가 커지는 편이라 차량·모터사이클 캠핑 등에서 활용하기 좋습니다. 추운 환경에서는 아래쪽 단열 매트가 별도로 필요합니다."),
+            ("Comfort 온도", "ISO 침낭 시험에서 표준 여성 모델이 편안하게 잘 수 있다고 평가되는 하한 온도입니다. 개인에게 그대로 보장되는 수면 온도는 아닙니다."),
+            ("Limit 온도", "ISO 침낭 시험에서 표준 남성 모델이 웅크린 자세로 추위를 견딜 수 있다고 평가되는 하한 온도입니다. 편안한 수면 온도로 받아들이면 안 됩니다."),
+            ("Extreme 온도", "ISO 침낭 시험의 극한 온도 지표입니다. 저체온증 등 건강 손상 위험과 관련된 값이므로 실제 야영 계획의 사용 목표 온도로 삼으면 안 됩니다."),
+            ("R-value", "캠핑 매트의 열저항을 나타내는 단열 성능 지표입니다. 같은 시험 기준에서 값이 높을수록 지면 방향 열손실을 줄이는 데 유리합니다. 침낭 온도 등급과는 서로 다른 지표입니다."),
+            ("필파워", "다운이 압축에서 얼마나 잘 부풀어 오르는지를 나타내는 지표입니다. 필파워가 높으면 같은 다운 무게로 더 큰 부피를 만들 수 있지만, 실제 보온력은 충전량과 구조, 핏, 습기 등에도 영향을 받습니다."),
+            ("충전량", "침낭이나 의류 안에 들어간 다운 또는 합성 충전재의 무게입니다. 같은 충전재라도 충전량과 분포, 제품 구조에 따라 보온 성능이 달라집니다."),
+            ("로프트", "다운이나 합성 충전재가 부풀어 형성하는 두께와 공기층입니다. 공기층은 열이 빠져나가는 것을 줄이는 데 도움을 줍니다."),
+            ("패킹 부피", "장비를 수납했을 때 차지하는 공간의 크기입니다. 제품의 패킹 치수로 계산한 부피와 실제 압축·수납 상태의 부피는 다를 수 있습니다."),
+            ("싱글월·더블월", "싱글월 텐트는 외피 한 겹으로 구성되고, 더블월 텐트는 플라이와 이너를 분리한 구조입니다. 무게와 설치 편의성, 환기 및 결로 관리 특성이 다릅니다."),
+            ("DWR", "내구 발수 처리(Durable Water Repellent)의 약자입니다. 원단 표면에서 물방울이 굴러 떨어지도록 돕는 처리이며, 원단 자체의 방수 코팅이나 심실링을 대체하지는 않습니다."),
+        ],
+        "기타 용어": [
+            ("오지", "온라인에서 '오늘의 지름'을 줄여 부르는 표현입니다. 참지 못하고 마음에 든 물건을 충동적으로 구매했을 때 농담처럼 사용합니다. 캠핑 은어라기보다는 쇼핑 관련 인터넷 용어입니다."),
+            ("결로", "공기 중 수증기가 차가운 표면을 만나 물방울로 맺히는 현상입니다. 텐트 안팎의 온도 차와 사람의 호흡 등으로 발생할 수 있으며, 환기와 젖은 장비 관리가 중요합니다."),
+            ("이슬점", "공기가 냉각될 때 수증기가 응결하기 시작하는 온도입니다. 텐트와 침낭 주변의 결로 가능성을 이해할 때 참고합니다."),
+            ("레이어링", "기능이 다른 옷을 여러 겹 겹쳐 입는 방식입니다. 기온과 활동량에 따라 겹을 조절해 체온과 땀을 관리합니다."),
+            ("LNT", "Leave No Trace의 약자입니다. 자연에 남기는 영향을 최소화하자는 야외 활동 원칙으로, 쓰레기 회수·지정 구역 이용·자연물 훼손 방지 등이 포함됩니다."),
+            ("돌풍", "짧은 시간 동안 주변 평균보다 강하게 부는 바람입니다. 순간적인 기상 변화와 텐트·타프의 고정 상태를 판단할 때 참고합니다."),
+            ("강수확률과 강수량", "강수확률은 일정 시간과 지역에 비나 눈이 내릴 가능성을 나타내고, 강수량은 예상되는 강수의 양을 나타냅니다. 서로 다른 정보이므로 구분해서 확인해야 합니다."),
+            ("적설", "일정 시간 동안 내린 눈의 양이나 지면에 쌓인 눈의 깊이를 나타내는 예보·관측 항목입니다. 강수량과는 의미와 단위가 다를 수 있습니다."),
+            ("체감온도", "기온에 바람 등 환경 요인의 영향을 더해 사람이 느끼는 추위나 더위를 나타내는 지표입니다. 침낭 내부 온도나 개인이 실제 느낄 온도와 동일한 값은 아닙니다."),
+            ("풍상·풍하", "풍상은 바람이 불어오는 쪽, 풍하는 바람이 지나가서 향하는 쪽입니다. 텐트 입구와 타프 설치 방향을 정할 때 참고할 수 있습니다."),
+        ],
+    }
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.active_category = "캠핑 용어"
         outer = QVBoxLayout(self)
         outer.setContentsMargins(26, 26, 28, 24)
         outer.setSpacing(12)
@@ -2522,15 +2724,27 @@ class CampingGuide(QWidget):
         eyebrow.setObjectName("eyebrow")
         title = QLabel("CAMPING GUIDE")
         title.setObjectName("moduleTitle")
-        desc = QLabel("백패킹과 캠핑에서 자주 쓰는 용어를 쉽게 찾아보세요.")
+        desc = QLabel("캠핑과 장비에서 자주 쓰는 용어를 분야별로 찾아보세요.")
         desc.setObjectName("moduleDesc")
         outer.addWidget(eyebrow)
         outer.addWidget(title)
         outer.addWidget(desc)
 
+        self.category_row = QHBoxLayout()
+        self.category_row.setSpacing(8)
+        self.category_buttons = {}
+        for category in self.CATEGORIES:
+            button = QPushButton(category)
+            button.setCheckable(True)
+            button.setObjectName("secondaryButton")
+            button.clicked.connect(lambda checked=False, value=category: self.select_category(value))
+            self.category_row.addWidget(button)
+            self.category_buttons[category] = button
+        outer.addLayout(self.category_row)
+
         self.search = QLineEdit()
-        self.search.setPlaceholderText("용어 검색  ·  예: R-value, 필파워, 결로")
-        self.search.textChanged.connect(self.filter_terms)
+        self.search.setPlaceholderText("현재 분류에서 용어 검색")
+        self.search.textChanged.connect(self.render_terms)
         outer.addWidget(self.search)
 
         self.scroll = QScrollArea()
@@ -2542,46 +2756,58 @@ class CampingGuide(QWidget):
         self.cards_layout.setHorizontalSpacing(12)
         self.cards_layout.setVerticalSpacing(12)
         self.cards = []
-        for index, (term, description) in enumerate(self.TERMS):
-            card = QFrame()
-            card.setObjectName("guideCard")
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(15, 13, 15, 14)
-            card_layout.setSpacing(7)
-            heading = QLabel(term)
-            heading.setObjectName("guideTerm")
-            body = QLabel(description)
-            body.setObjectName("guideDescription")
-            body.setWordWrap(True)
-            card_layout.addWidget(heading)
-            card_layout.addWidget(body)
-            self.cards_layout.addWidget(card, index // 2, index % 2)
-            self.cards.append((card, term.casefold(), description.casefold()))
+        for category, terms in self.CATEGORIES.items():
+            for term, description in terms:
+                card = QFrame()
+                card.setObjectName("guideCard")
+                card_layout = QVBoxLayout(card)
+                card_layout.setContentsMargins(16, 14, 16, 15)
+                card_layout.setSpacing(7)
+                heading = QLabel(term)
+                heading.setObjectName("guideTerm")
+                body = QLabel(description)
+                body.setObjectName("guideDescription")
+                body.setWordWrap(True)
+                card_layout.addWidget(heading)
+                card_layout.addWidget(body)
+                self.cards.append((card, category, term.casefold(), description.casefold()))
         self.scroll.setWidget(host)
         outer.addWidget(self.scroll, 1)
+        self.empty_label = QLabel("이 분류에는 아직 등록된 용어가 없습니다.")
+        self.empty_label.setObjectName("mutedLabel")
+        self.cards_layout.addWidget(self.empty_label, 0, 0, 1, 2)
+        self.empty_label.hide()
+        self.select_category(self.active_category)
 
-    def filter_terms(self, text):
-        query = (text or "").strip().casefold()
+    def select_category(self, category):
+        self.active_category = category
+        for name, button in self.category_buttons.items():
+            button.blockSignals(True)
+            button.setChecked(name == category)
+            button.setObjectName("primaryButton" if name == category else "secondaryButton")
+            button.style().unpolish(button)
+            button.style().polish(button)
+            button.blockSignals(False)
+        self.render_terms()
+
+    def render_terms(self, *_):
+        query = self.search.text().strip().casefold()
         matches = []
-        for card, term, description in self.cards:
+        for card, category, term, description in self.cards:
             self.cards_layout.removeWidget(card)
             card.hide()
-            if not query or query in term or query in description:
+            if category == self.active_category and (not query or query in term or query in description):
                 matches.append(card)
 
         for index, card in enumerate(matches):
             self.cards_layout.addWidget(card, index // 2, index % 2)
             card.show()
 
-        if not hasattr(self, "empty_label"):
-            self.empty_label = QLabel("검색 결과가 없습니다.")
-            self.empty_label.setObjectName("mutedLabel")
-        self.cards_layout.removeWidget(self.empty_label)
-        if not matches:
+        if matches:
+            self.empty_label.hide()
+        else:
             self.cards_layout.addWidget(self.empty_label, 0, 0, 1, 2)
             self.empty_label.show()
-        else:
-            self.empty_label.hide()
 
 
 class SettingsPage(QWidget):
@@ -2751,7 +2977,7 @@ class MainWindow(QMainWindow):
         self.sidebar.setFixedWidth(76)
         side_layout = QVBoxLayout(self.sidebar)
         side_layout.setContentsMargins(10, 20, 10, 18)
-        side_layout.setSpacing(8)
+        side_layout.setSpacing(10)
 
         logo = QPushButton("△")
         logo.setObjectName("sideLogoButton")
@@ -2815,7 +3041,7 @@ class MainWindow(QMainWindow):
             if event.type() == event.Type.Enter:
                 for btn in self.nav_buttons:
                     btn.set_expanded(True)
-                self.animate_sidebar(248)
+                self.animate_sidebar(286)
             elif event.type() == event.Type.Leave:
                 self.animate_sidebar(76)
                 for btn in self.nav_buttons:
@@ -2853,9 +3079,57 @@ class MainWindow(QMainWindow):
             btn.style().polish(btn)
 
     def make_home(self):
-        # Intentionally empty landing screen. The logo is the only Home control.
-        page = QWidget()
-        page.setObjectName("homePage")
+        page = MountainBackground()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(36, 54, 48, 42)
+        layout.setSpacing(0)
+
+        top = QHBoxLayout()
+        brand = QLabel("Laid-back Checker")
+        brand.setObjectName("brand")
+        top.addWidget(brand)
+        top.addStretch(1)
+        ver = QLabel("VERSION 0.1.2")
+        ver.setObjectName("versionTag")
+        top.addWidget(ver)
+        layout.addLayout(top)
+        layout.addStretch(2)
+
+        hero = QVBoxLayout()
+        hero.setSpacing(12)
+        mark = QLabel("△")
+        mark.setObjectName("tentMark")
+        hero.addWidget(mark)
+        heading = QLabel("가볍게 준비하고,\n안전하게 머물다.")
+        heading.setObjectName("heroHeading")
+        hero.addWidget(heading)
+        sub = QLabel("A simple toolkit for campers and backpackers.")
+        sub.setObjectName("heroSub")
+        hero.addWidget(sub)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        for label, index, primary in (
+            ("장비 관리", 2, True),
+            ("혹한기 분석", 3, False),
+            ("날씨 확인", 1, False),
+        ):
+            action = QPushButton(label)
+            action.setObjectName("primaryButton" if primary else "secondaryButton")
+            action.clicked.connect(lambda checked=False, page=index: self.change_page(page))
+            actions.addWidget(action)
+        actions.addStretch(1)
+        hero.addSpacing(10)
+        hero.addLayout(actions)
+        layout.addLayout(hero)
+        layout.addStretch(3)
+
+        footer = QHBoxLayout()
+        note = QLabel("개인 장비와 기록은 이 컴퓨터에 저장됩니다.")
+        note.setObjectName("footerNote")
+        footer.addWidget(note)
+        footer.addStretch(1)
+        layout.addLayout(footer)
         return page
 
     def make_placeholder(self, title, desc):
@@ -2918,8 +3192,8 @@ class MainWindow(QMainWindow):
             border: 0;
             border-radius: 9px;
             text-align: left;
-            padding: 0 13px;
-            font-size: 15px;
+            padding: 0 16px;
+            font-size: 17px;
             font-weight: 500;
         }
         QPushButton#navButton:hover {
