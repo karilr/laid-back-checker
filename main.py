@@ -11,7 +11,7 @@ import shutil
 from pathlib import Path
 from datetime import datetime
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, Property, QStandardPaths, Signal
-from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPolygonF, QFont, QDesktopServices, QPainterPath, QPen, QIcon
+from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPolygonF, QFont, QDesktopServices, QPainterPath, QPen, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton,
     QVBoxLayout, QHBoxLayout, QStackedWidget, QSizePolicy, QGraphicsOpacityEffect,
@@ -23,6 +23,13 @@ from korea_map_data import DATA_B64 as KOREA_MAP_DATA_B64
 
 APP_NAME = "Laid-back Checker"
 VERSION = "v0.1.1"
+APP_ICON_PNG_B64 = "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"
+
+def app_icon():
+    pixmap = QPixmap()
+    pixmap.loadFromData(base64.b64decode(APP_ICON_PNG_B64), "PNG")
+    return QIcon(pixmap)
+
 NAV_ITEMS = [
     ("⌂", "홈"),
     ("◷", "날씨 교차분석"),
@@ -1724,9 +1731,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} {VERSION}")
-        icon_path = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets" / "app_icon.ico"
-        if icon_path.exists():
-            self.setWindowIcon(QIcon(str(icon_path)))
+        self.setWindowIcon(app_icon())
         self.resize(1280, 800)
         self.setMinimumSize(1024, 680)
         self.current_index = 0
@@ -1931,9 +1936,7 @@ class MainWindow(QMainWindow):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    icon_path = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets" / "app_icon.ico"
-    if icon_path.exists():
-        app.setWindowIcon(QIcon(str(icon_path)))
+    app.setWindowIcon(app_icon())
     window = MainWindow()
     window.show()
     sys.exit(app.exec())
