@@ -1,23 +1,35 @@
 # Laid-back Checker v0.1
 
-## 현재 포함된 기능
-- Windows 데스크톱 앱 기본 창
-- 다크 미니멀 테마와 산 능선 벡터 배경
-- 마우스 오버 시 확장되는 사이드바
-- 5개 핵심 모듈의 화면 진입 구조
+Windows desktop toolkit for camping and backpacking.
 
-아직 모듈 계산/지도/API 기능은 연결되지 않은 UI 골격입니다.
+## Included modules
+- Weather Crosscheck: hourly forecast model comparison via Open-Meteo (ECMWF, NOAA GFS, DWD ICON).
+- Gear Manager: local gear inventory and packed-weight total.
+- Cold Simulator: conservative sleeping-system reference check (not a safety guarantee).
+- Condensation Checker: dew-point-based condensation risk reference.
+- Camp Restriction Map: regional overview shell. Legal restriction polygons and official-source records are not yet populated; no area is implied to be permitted.
+- Settings: JSON data backup and restore.
 
-## 실행
-1. Python 3.11 이상 설치
-2. 터미널에서 프로젝트 폴더로 이동
-3. `py -m venv .venv`
-4. `.venv\\Scripts\\activate`
-5. `pip install -r requirements.txt`
-6. `python main.py`
+## Local data and privacy
+The app stores personal data in the operating system's application-data directory as `my_save.json`. It is not uploaded by the app. Weather requests send the selected place's latitude/longitude and forecast parameters to Open-Meteo. No account or API key is required for the free non-commercial service; follow Open-Meteo attribution and terms when distributing.
 
-## EXE 빌드 (Windows)
-`pip install pyinstaller`
-`pyinstaller --noconfirm --onefile --windowed --name "Laid-back Checker" main.py`
+## Build on GitHub Actions
+Push the project to the `main` branch or manually run **Build Windows EXE** from the Actions tab. Download the artifact named `Laid-back-Checker-Windows-v0.1` after the workflow succeeds.
 
-개인 데이터 저장 기능은 다음 단계에서 `my_save.json`으로 연결할 예정입니다.
+## Limitations
+The cold and condensation modules use simplified reference heuristics, not validated physiological or fabric-condensation models. Forecast model availability and coverage may vary. The restriction map is a prototype overview and must not be used as legal confirmation of camping permission.
+
+
+## 통합 작업 메모
+- 장비 등록은 카테고리별 입력 항목(텐트 계절, 매트 R-value, 침낭 Comfort/Limit/Extreme, 배낭 용량/크기)을 제공합니다.
+- 날씨 조회는 선택 장소의 고도를 API 요청에 전달하고, 시간별 기온·바람·강수·습도·적설을 표시합니다.
+- 개인 데이터 백업/복원은 `my_save.json` 전체를 대상으로 합니다.
+- 혹한기 판정은 침낭 Comfort/Limit와 환경 조건을 비교하는 참고 도구이며, 체온·저체온증 예측 모델이 아닙니다.
+- 야영 제한 지도는 현재 개략 위치도입니다. 법적 구역 경계 데이터가 검증·등록되기 전에는 실제 금지구역을 표시하지 않습니다.
+- PySide6 런타임 GUI 검증은 별도 Windows 빌드 환경에서 수행해야 합니다.
+
+
+## 통합 작업 메모
+- 7차 이후: 장비 입력 다이얼로그와 장비 관리자 호출부 연결 오류 수정.
+- 혹한기 시뮬레이터 진입 시 장비 목록을 다시 불러오도록 개선.
+- 현재 단계는 소스 정적 점검이며, PySide6 GUI 런타임 검증은 Windows 빌드 후 진행해야 합니다.

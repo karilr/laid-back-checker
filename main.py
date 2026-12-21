@@ -1,10 +1,20 @@
 """Laid-back Checker v0.1 — desktop app shell."""
 import sys
-from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve
+import json
+import re
+import math
+import urllib
+import urllib.parse
+import shutil
+from pathlib import Path
+from datetime import datetime
+from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, Property, QStandardPaths, Signal
 from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPolygonF, QFont
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton,
-    QVBoxLayout, QHBoxLayout, QStackedWidget, QSizePolicy, QGraphicsOpacityEffect
+    QVBoxLayout, QHBoxLayout, QStackedWidget, QSizePolicy, QGraphicsOpacityEffect,
+    QDialog, QLineEdit, QComboBox, QDoubleSpinBox, QTextEdit, QFormLayout,
+    QCheckBox, QMessageBox, QFileDialog, QScrollArea, QSplitter, QTableWidget, QTableWidgetItem, QHeaderView, QDialogButtonBox, QInputDialog
 )
 from PySide6.QtCore import QPointF
 
@@ -51,12 +61,1238 @@ class MountainBackground(QWidget):
 
 class NavButton(QPushButton):
     def __init__(self, icon, label, index, callback):
-        super().__init__(f"{icon}   {label}")
+        super().__init__(icon)
+        self.icon_text = icon
+        self.label_text = label
         self.index = index
+        self.expanded = False
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedHeight(46)
         self.setObjectName("navButton")
+        self.setToolTip(label)
         self.clicked.connect(lambda: callback(index))
+
+    def set_expanded(self, expanded):
+        self.expanded = expanded
+        self.setText(f"{self.icon_text}   {self.label_text}" if expanded else self.icon_text)
+        self.setToolTip("" if expanded else self.label_text)
+
+
+
+class GearDialog(QDialog):
+    def __init__(self, item=None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("장비 정보")
+        self.setMinimumWidth(430)
+        self.item = item or {}
+        lay = QFormLayout(self)
+        self.name = QLineEdit(self.item.get("name", ""))
+        self.category = QComboBox()
+        self.category.addItems(["텐트", "매트", "침낭", "배낭", "기타"])
+        if self.item.get("category"):
+            idx=self.category.findText(self.item["category"])
+            if idx>=0: self.category.setCurrentIndex(idx)
+        self.weight = QDoubleSpinBox()
+        self.weight.setRange(0, 50000); self.weight.setSuffix(" g")
+        self.weight.setValue(float(self.item.get("weight_g",0) or 0))
+        self.spec = QLineEdit(self.item.get("spec",""))
+        self.note = QTextEdit(self.item.get("note",""))
+        self.fields={}
+        self.field_values = dict(self.item)
+        lay.addRow("이름", self.name)
+        lay.addRow("카테고리", self.category)
+        lay.addRow("무게", self.weight)
+        lay.addRow("기타 스펙(선택)", self.spec)
+        lay.addRow("메모", self.note)
+        self.dynamic=QFormLayout()
+        lay.addRow(self.dynamic)
+        self.category.currentTextChanged.connect(self.rebuild_fields)
+        self.rebuild_fields(self.category.currentText())
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject)
+        lay.addRow(buttons)
+
+    def rebuild_fields(self, category):
+        # Keep values when the user temporarily switches categories in the dialog.
+        for key, widget in self.fields.items():
+            self.field_values[key] = (
+                widget.currentText() if isinstance(widget, QComboBox) else widget.value()
+            )
+        while self.dynamic.rowCount():
+            self.dynamic.removeRow(0)
+        self.fields={}
+        defs={
+            "텐트":[("season","계절",["3계절","4계절"])],
+            "매트":[("r_value","R-value",None)],
+            "침낭":[("comfort_c","Comfort (°C)",None),("limit_c","Limit (°C)",None),("extreme_c","Extreme (°C)",None)],
+            "배낭":[("capacity_l","용량 (L)",None)]
+        }
+        for key,label,options in defs.get(category,[]):
+            if options:
+                widget=QComboBox(); widget.addItems(options)
+                val=self.field_values.get(key)
+                if val:
+                    ix=widget.findText(str(val))
+                    if ix>=0: widget.setCurrentIndex(ix)
+            else:
+                widget=QDoubleSpinBox(); widget.setRange(-80 if key.endswith("_c") else 0, 100 if key.endswith("_c") else 100)
+                widget.setDecimals(1)
+                if self.field_values.get(key) is not None: widget.setValue(float(self.field_values[key]))
+            self.fields[key]=widget
+            self.dynamic.addRow(label,widget)
+
+    def result(self):
+        data={"name":self.name.text().strip(),"category":self.category.currentText(),
+              "weight_g":self.weight.value(),"spec":self.spec.text().strip(),
+              "note":self.note.toPlainText().strip()}
+        for key,widget in self.fields.items():
+            data[key]=widget.currentText() if isinstance(widget,QComboBox) else widget.value()
+        return data
+
+
+class GearManager(QWidget):
+    """Local-only gear list with packing checks and selected-weight total."""
+    def __init__(self, save_path, parent=None):
+        super().__init__(parent)
+        self.save_path = Path(save_path)
+        self.items = []
+        self.selected_index = None
+        self.load_data()
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(48, 38, 48, 34)
+        outer.setSpacing(18)
+
+        header = QHBoxLayout()
+        titles = QVBoxLayout()
+        eyebrow = QLabel("LAID-BACK CHECKER  /  MODULE")
+        eyebrow.setObjectName("eyebrow")
+        title = QLabel("GEAR MANAGER")
+        title.setObjectName("moduleTitle")
+        subtitle = QLabel("장비를 등록하고 이번 캠핑에 가져갈 장비를 체크하세요.")
+        subtitle.setObjectName("moduleDesc")
+        titles.addWidget(eyebrow); titles.addWidget(title); titles.addWidget(subtitle)
+        header.addLayout(titles); header.addStretch(1)
+        add_btn = QPushButton("+ 장비 추가")
+        add_btn.setObjectName("primaryButton")
+        add_btn.clicked.connect(self.add_item)
+        header.addWidget(add_btn, alignment=Qt.AlignmentFlag.AlignBottom)
+        outer.addLayout(header)
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
+
+        left = QFrame()
+        left.setObjectName("gearPanel")
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(16, 16, 16, 14)
+        left_layout.setSpacing(10)
+        list_head = QHBoxLayout()
+        list_label = QLabel("내 장비")
+        list_label.setObjectName("panelTitle")
+        self.count_label = QLabel("")
+        self.count_label.setObjectName("mutedLabel")
+        list_head.addWidget(list_label); list_head.addStretch(1); list_head.addWidget(self.count_label)
+        left_layout.addLayout(list_head)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.list_host = QWidget()
+        self.list_layout = QVBoxLayout(self.list_host)
+        self.list_layout.setContentsMargins(0, 0, 0, 0)
+        self.list_layout.setSpacing(6)
+        self.scroll.setWidget(self.list_host)
+        left_layout.addWidget(self.scroll, 1)
+
+        total_box = QFrame()
+        total_box.setObjectName("totalBox")
+        total_layout = QHBoxLayout(total_box)
+        total_layout.setContentsMargins(12, 10, 12, 10)
+        total_name = QLabel("이번 캠핑 총 무게")
+        total_name.setObjectName("mutedLabel")
+        self.total_value = QLabel("0 g")
+        self.total_value.setObjectName("totalValue")
+        total_layout.addWidget(total_name); total_layout.addStretch(1); total_layout.addWidget(self.total_value)
+        left_layout.addWidget(total_box)
+
+        right = QFrame()
+        right.setObjectName("gearPanel")
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(20, 18, 20, 18)
+        right_layout.setSpacing(12)
+        detail_title = QLabel("장비 상세 정보")
+        detail_title.setObjectName("panelTitle")
+        right_layout.addWidget(detail_title)
+        self.detail_name = QLabel("장비를 선택하세요")
+        self.detail_name.setObjectName("detailTitle")
+        self.detail_category = QLabel("왼쪽 목록에서 장비를 누르면 상세 정보가 표시됩니다.")
+        self.detail_category.setObjectName("mutedLabel")
+        self.detail_weight = QLabel("")
+        self.detail_weight.setObjectName("detailValue")
+        self.detail_spec = QLabel("")
+        self.detail_spec.setWordWrap(True)
+        self.detail_note = QLabel("")
+        self.detail_note.setWordWrap(True)
+        self.detail_note.setObjectName("mutedLabel")
+        right_layout.addWidget(self.detail_name)
+        right_layout.addWidget(self.detail_category)
+        right_layout.addWidget(self.detail_weight)
+        right_layout.addWidget(self.detail_spec)
+        right_layout.addWidget(self.detail_note)
+        right_layout.addStretch(1)
+        actions = QHBoxLayout()
+        self.edit_btn = QPushButton("수정")
+        self.delete_btn = QPushButton("삭제")
+        self.edit_btn.clicked.connect(self.edit_item)
+        self.delete_btn.clicked.connect(self.delete_item)
+        self.edit_btn.setEnabled(False); self.delete_btn.setEnabled(False)
+        actions.addStretch(1); actions.addWidget(self.edit_btn); actions.addWidget(self.delete_btn)
+        right_layout.addLayout(actions)
+
+        split.addWidget(left); split.addWidget(right)
+        split.setSizes([590, 430])
+        outer.addWidget(split, 1)
+        self.refresh_list()
+
+    def load_data(self):
+        try:
+            if self.save_path.exists():
+                data = json.loads(self.save_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and isinstance(data.get("gear_items", []), list):
+                    self.items = [item for item in data.get("gear_items", [])
+                                  if isinstance(item, dict)]
+                else:
+                    self.items = []
+        except Exception:
+            self.items = []
+
+    def save_data(self):
+        self.save_path.parent.mkdir(parents=True, exist_ok=True)
+        data = {}
+        if self.save_path.exists():
+            try:
+                data = json.loads(self.save_path.read_text(encoding="utf-8"))
+            except Exception:
+                data = {}
+        if not isinstance(data, dict):
+            data = {}
+        data["gear_items"] = self.items
+        temp_path = self.save_path.with_suffix(self.save_path.suffix + ".tmp")
+        temp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        temp_path.replace(self.save_path)
+
+    def refresh_list(self):
+        while self.list_layout.count():
+            child = self.list_layout.takeAt(0)
+            widget = child.widget()
+            if widget:
+                widget.deleteLater()
+        checked_total = 0.0
+        for i, item in enumerate(self.items):
+            row = QFrame()
+            row.setObjectName("gearRow")
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(8, 5, 8, 5)
+            check = QCheckBox()
+            check.setChecked(bool(item.get("packed", False)))
+            check.stateChanged.connect(lambda state, idx=i: self.toggle_packed(idx, state))
+            row_layout.addWidget(check)
+            name_btn = QPushButton(item.get("name", "이름 없는 장비"))
+            name_btn.setObjectName("gearNameButton")
+            name_btn.setToolTip("상세 정보 보기")
+            name_btn.clicked.connect(lambda checked=False, idx=i: self.select_item(idx))
+            row_layout.addWidget(name_btn, 1)
+            try:
+                weight_g = max(0.0, float(item.get("weight_g", 0) or 0))
+            except (TypeError, ValueError):
+                weight_g = 0.0
+            weight = QLabel(f'{weight_g:g} g')
+            weight.setObjectName("mutedLabel")
+            row_layout.addWidget(weight)
+            self.list_layout.addWidget(row)
+            if item.get("packed"):
+                checked_total += weight_g
+        self.list_layout.addStretch(1)
+        self.count_label.setText(f"{len(self.items)}개 등록")
+        self.total_value.setText(f"{checked_total:,.0f} g  /  {checked_total/1000:.2f} kg")
+        if self.selected_index is not None and self.selected_index < len(self.items):
+            self.show_detail(self.selected_index)
+
+    def toggle_packed(self, index, state):
+        self.items[index]["packed"] = state == Qt.CheckState.Checked.value
+        self.save_data()
+        self.refresh_list()
+
+    def add_item(self):
+        dialog = GearDialog(parent=self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            item = dialog.result()
+            if not item["name"]:
+                QMessageBox.information(self, "이름 필요", "장비 이름을 입력해 주세요.")
+                return
+            self.items.append(item)
+            self.selected_index = len(self.items) - 1
+            self.save_data()
+            self.refresh_list()
+
+    def select_item(self, index):
+        self.selected_index = index
+        self.show_detail(index)
+
+    def show_detail(self, index):
+        item = self.items[index]
+        self.detail_name.setText(item.get("name", "이름 없는 장비"))
+        self.detail_category.setText(item.get("category", "기타"))
+        try:
+            detail_weight = max(0.0, float(item.get("weight_g", 0) or 0))
+        except (TypeError, ValueError):
+            detail_weight = 0.0
+        self.detail_weight.setText(f'{detail_weight:g} g')
+        structured = []
+        for key, label, suffix in (
+            ("season", "계절", ""), ("r_value", "R-value", ""),
+            ("comfort_c", "Comfort", " °C"), ("limit_c", "Limit", " °C"),
+            ("extreme_c", "Extreme", " °C"), ("capacity_l", "용량", " L")
+        ):
+            value = item.get(key)
+            if value is not None and value != "":
+                structured.append(f"{label}: {value}{suffix}")
+        spec_lines = [item.get("spec", "").strip()] if item.get("spec", "").strip() else []
+        spec_lines.extend(structured)
+        self.detail_spec.setText("\n".join(spec_lines) if spec_lines else "주요 스펙 미입력")
+        self.detail_note.setText(item.get("note", "메모 없음"))
+        self.edit_btn.setEnabled(True); self.delete_btn.setEnabled(True)
+
+    def edit_item(self):
+        if self.selected_index is None: return
+        dialog = GearDialog(self.items[self.selected_index], self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            updated = dialog.result()
+            updated["packed"] = bool(self.items[self.selected_index].get("packed", False))
+            if not updated["name"]:
+                QMessageBox.information(self, "이름 필요", "장비 이름을 입력해 주세요.")
+                return
+            self.items[self.selected_index] = updated
+            self.save_data(); self.refresh_list()
+
+    def delete_item(self):
+        if self.selected_index is None: return
+        item = self.items[self.selected_index]
+        answer = QMessageBox.question(self, "장비 삭제", f'"{item.get("name")}" 장비를 삭제할까요?')
+        if answer == QMessageBox.StandardButton.Yes:
+            self.items.pop(self.selected_index)
+            self.selected_index = None
+            self.detail_name.setText("장비를 선택하세요")
+            self.detail_category.setText("왼쪽 목록에서 장비를 누르면 상세 정보가 표시됩니다.")
+            self.detail_weight.setText(""); self.detail_spec.setText(""); self.detail_note.setText("")
+            self.edit_btn.setEnabled(False); self.delete_btn.setEnabled(False)
+            self.save_data(); self.refresh_list()
+
+
+
+class ColdSimulator(QWidget):
+    """Conservative reference checker; not a physiological temperature predictor."""
+    SENS = ["안 탐", "조금 탐", "보통", "많이 탐", "엄청 탐"]
+
+    def __init__(self, save_path, parent=None):
+        super().__init__(parent)
+        self.save_path = Path(save_path)
+        self.records = []
+        self.load_records()
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(48, 34, 48, 30)
+        outer.setSpacing(14)
+        eyebrow = QLabel("LAID-BACK CHECKER  /  MODULE")
+        eyebrow.setObjectName("eyebrow")
+        title = QLabel("COLD SIMULATOR")
+        title.setObjectName("moduleTitle")
+        desc = QLabel("장비와 현장 조건을 바탕으로 보온 적합성을 참고합니다.")
+        desc.setObjectName("moduleDesc")
+        outer.addWidget(eyebrow); outer.addWidget(title); outer.addWidget(desc)
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        left = QFrame(); left.setObjectName("gearPanel")
+        ll = QVBoxLayout(left); ll.setContentsMargins(16,14,16,14); ll.setSpacing(9)
+        lh=QLabel("신체 정보 및 장비"); lh.setObjectName("panelTitle"); ll.addWidget(lh)
+        form1=QFormLayout()
+        self.height=QDoubleSpinBox(); self.height.setRange(100,230); self.height.setValue(168); self.height.setSuffix(" cm")
+        self.body_weight=QDoubleSpinBox(); self.body_weight.setRange(30,250); self.body_weight.setValue(70); self.body_weight.setSuffix(" kg")
+        self.sensitivity=QComboBox(); self.sensitivity.addItems(self.SENS); self.sensitivity.setCurrentText("보통")
+        self.bag=QComboBox(); self.mat=QComboBox()
+        form1.addRow("키",self.height); form1.addRow("몸무게",self.body_weight)
+        form1.addRow("추위 민감도",self.sensitivity); form1.addRow("침낭",self.bag); form1.addRow("매트",self.mat)
+        ll.addLayout(form1)
+        self.refresh_gear_choices()
+        privacy=QLabel("키·몸무게는 초기 실험용 개인 지수에만 반영됩니다. 실제 체온이나 저체온 위험을 예측하는 값은 아닙니다.")
+        privacy.setObjectName("mutedLabel"); privacy.setWordWrap(True); ll.addWidget(privacy)
+        ll.addStretch(1)
+
+        right=QFrame(); right.setObjectName("gearPanel")
+        rl=QVBoxLayout(right); rl.setContentsMargins(16,14,16,14); rl.setSpacing(9)
+        rh=QLabel("환경 조건"); rh.setObjectName("panelTitle"); rl.addWidget(rh)
+        form2=QFormLayout()
+        self.min_temp=QDoubleSpinBox(); self.min_temp.setRange(-60,40); self.min_temp.setValue(-10); self.min_temp.setSuffix(" °C")
+        self.avg_temp=QDoubleSpinBox(); self.avg_temp.setRange(-60,40); self.avg_temp.setValue(-5); self.avg_temp.setSuffix(" °C")
+        self.wind=QDoubleSpinBox(); self.wind.setRange(0,150); self.wind.setValue(5); self.wind.setSuffix(" m/s")
+        self.gust=QDoubleSpinBox(); self.gust.setRange(0,200); self.gust.setValue(10); self.gust.setSuffix(" m/s")
+        self.humidity=QDoubleSpinBox(); self.humidity.setRange(0,100); self.humidity.setValue(60); self.humidity.setSuffix(" %")
+        self.precip=QComboBox(); self.precip.addItems(["없음","비","눈"])
+        self.ground=QComboBox(); self.ground.addItems(["건조","습윤","적설","결빙"])
+        self.shelter=QComboBox(); self.shelter.addItems(["일반","바람 노출","바람 차단"])
+        self.vent=QComboBox(); self.vent.addItems(["보통","환기 불량","환기 양호"])
+        form2.addRow("예상 최저 기온",self.min_temp); form2.addRow("예상 평균 기온",self.avg_temp)
+        form2.addRow("평균 풍속",self.wind); form2.addRow("순간 최대 풍속",self.gust)
+        form2.addRow("습도",self.humidity); form2.addRow("강수·적설",self.precip)
+        form2.addRow("지면 상태",self.ground); form2.addRow("설영 환경",self.shelter)
+        form2.addRow("텐트 환기",self.vent)
+        rl.addLayout(form2)
+        split.addWidget(left); split.addWidget(right); split.setSizes([1,1])
+        outer.addWidget(split,1)
+
+        bottom=QHBoxLayout()
+        self.analyze=QPushButton("분석하기"); self.analyze.setObjectName("primaryButton")
+        self.analyze.clicked.connect(self.analyze_conditions)
+        self.records_btn=QPushButton("개인 기록")
+        self.records_btn.clicked.connect(self.show_records)
+        bottom.addWidget(self.records_btn); bottom.addStretch(1); bottom.addWidget(self.analyze)
+        outer.addLayout(bottom)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh_gear_choices()
+
+    def refresh_gear_choices(self):
+        current_bag = self.bag.currentData() if hasattr(self, "bag") else None
+        current_mat = self.mat.currentData() if hasattr(self, "mat") else None
+        self.bag.clear(); self.mat.clear()
+        items=[]
+        try:
+            if self.save_path.exists():
+                saved=json.loads(self.save_path.read_text(encoding="utf-8"))
+                items=saved.get("gear_items",[]) if isinstance(saved,dict) else []
+                if not isinstance(items,list):
+                    items=[]
+                items=[x for x in items if isinstance(x,dict)]
+        except Exception:
+            items=[]
+        bags=[x for x in items if x.get("category")=="침낭"]
+        mats=[x for x in items if x.get("category")=="매트"]
+        self.bag.addItem("등록 장비 선택", None)
+        for x in bags: self.bag.addItem(x.get("name","침낭"),x)
+        self.mat.addItem("등록 장비 선택", None)
+        for x in mats: self.mat.addItem(x.get("name","매트"),x)
+        if current_bag:
+            ix = next((i for i in range(1,self.bag.count())
+                       if self.bag.itemData(i) and self.bag.itemData(i).get("name")==current_bag.get("name")), -1)
+            if ix >= 0: self.bag.setCurrentIndex(ix)
+        if current_mat:
+            ix = next((i for i in range(1,self.mat.count())
+                       if self.mat.itemData(i) and self.mat.itemData(i).get("name")==current_mat.get("name")), -1)
+            if ix >= 0: self.mat.setCurrentIndex(ix)
+
+    def analyze_conditions(self):
+        bag=self.bag.currentData()
+        mat=self.mat.currentData()
+        if not bag:
+            QMessageBox.information(self,"침낭 선택","장비 관리에서 침낭을 등록하거나 선택해 주세요.")
+            return
+
+        spec=str(bag.get("spec",""))
+        def find_temp(label):
+            m=re.search(label+r"\s*[:=]?\s*(-?\d+(?:\.\d+)?)",spec,re.I)
+            return float(m.group(1)) if m else None
+
+        comfort=bag.get("comfort_c")
+        limit=bag.get("limit_c")
+        extreme=bag.get("extreme_c")
+        if comfort is None: comfort=find_temp(r"comfort")
+        if limit is None: limit=find_temp(r"limit")
+        if extreme is None: extreme=find_temp(r"extreme")
+        if comfort is None:
+            QMessageBox.information(self,"온도 정보 필요","침낭의 Comfort 온도를 입력해 주세요.")
+            return
+
+        # Laid-back Cold Index: provisional structure from the user's supplied equations.
+        # R_ref and body reference are explicit model assumptions, not validated constants.
+        h=self.height.value()
+        w=self.body_weight.value()
+        t=self.min_temp.value()
+        d_t=max(0.0, comfort-t)
+
+        mat_spec=str(mat.get("spec","")) if mat else ""
+        rm=re.search(r"R[\s-]?value\s*[:=]?\s*(\d+(?:\.\d+)?)",mat_spec,re.I)
+        structured_r = mat.get("r_value") if mat else None
+        r_mat = float(structured_r) if structured_r is not None else (float(rm.group(1)) if rm else None)
+        r_ref=4.0
+        d_r=max(0.0,(r_ref-r_mat)/r_ref) if r_mat is not None else None
+
+        # Gehan–George body surface area estimate (height cm, weight kg).
+        area=0.02350*(h**0.42246)*(w**0.51456)
+        b=area/w
+        ref_area=0.02350*(170.0**0.42246)*(70.0**0.51456)
+        b_ref=ref_area/70.0
+        b_n=(b/b_ref)-1.0
+        sensitivity=self.sensitivity.currentIndex()  # S = 0..4
+
+        # Coefficients are deliberately provisional and equal until calibrated field data exists.
+        # Do not interpret I as a probability, temperature, or medically validated risk score.
+        w_t=w_r=w_b=w_s=1.0
+        d_r_for_index=d_r if d_r is not None else 0.0
+        index=w_t*(d_t/10.0)+w_r*d_r_for_index+w_b*b_n+w_s*sensitivity
+
+        if t >= comfort:
+            verdict="기본 침낭 등급상 참고 범위"
+            explanation="예상 최저 기온이 Comfort 등급보다 낮지 않습니다. 개인차와 실제 환경에 따라 숙면 여부는 달라집니다."
+        elif limit is not None and t >= limit:
+            verdict="주의 필요"
+            explanation="Comfort보다 낮고 Limit 범위에 해당합니다. Limit는 편안한 수면 기준이 아니므로 보온 여유를 확보하세요."
+        else:
+            verdict="보온 부족 가능성"
+            explanation="예상 최저 기온이 입력한 Limit보다 낮거나 Limit 정보가 없습니다. 더 따뜻한 장비와 추가 보온 대책을 고려하세요."
+
+        if limit is not None and t < limit:
+            explanation += " Limit 아래의 조건입니다."
+        if extreme is not None and t <= extreme:
+            verdict="위험 경고"
+            explanation += " Extreme 등급 이하입니다. 이 조건에서 사용을 권장하지 않으며, 즉시 더 안전한 보온·대피 대책이 필요합니다."
+
+        cautions=[]
+        if sensitivity>=3: cautions.append("추위 민감도 높음")
+        if self.ground.currentText() in ["습윤","적설","결빙"]: cautions.append("습윤·눈·얼음 지면은 단열 저하 가능")
+        if self.shelter.currentText()=="바람 노출" or self.wind.value()>=8 or self.gust.value()>=15: cautions.append("바람 노출 및 텐트 열손실 가능")
+        if self.precip.currentText()!="없음": cautions.append("강수·적설로 인한 젖음 위험")
+        if self.vent.currentText()=="환기 불량": cautions.append("환기 불량은 결로·습기 축적 가능")
+
+        mat_text=(f"{mat.get('name')} / R-value {r_mat:g}" if mat and r_mat is not None
+                  else (f"{mat.get('name')} / R-value 미입력" if mat else "미선택"))
+        if d_r is None:
+            r_explain="매트 R-value가 없어 매트 단열 부족도 D_R은 지수에서 0으로 처리했으며, 결과 신뢰도가 낮습니다."
+        else:
+            r_explain=f"매트 단열 부족도 D_R = max(0, (4.0 - {r_mat:g}) / 4.0) = {d_r:.3f} (R_ref=4.0 가정)"
+        details=(
+            f"침낭: {bag.get('name')}\\n"
+            f"Comfort / Limit / Extreme: {comfort} / {limit if limit is not None else '미입력'} / {extreme if extreme is not None else '미입력'} °C\\n"
+            f"예상 최저 기온: {t:g} °C\\n"
+            f"매트: {mat_text}\\n\\n"
+            f"① 침낭 온도 여유 D_T = max(0, Comfort - T_ambient) = {d_t:.2f} °C\\n"
+            f"② {r_explain}\\n"
+            f"③ 신체 표면적 A = 0.02350 × H^0.42246 × W^0.51456 = {area:.3f} m²\\n"
+            f"   B=A/W={b:.5f}, 정규화 B_n={b_n:+.5f} (기준 170cm / 70kg)\\n"
+            f"④ 추위 민감도 S = {sensitivity} (0~4)\\n\\n"
+            f"잠정 지수 I = w_T(D_T/10) + w_R D_R + w_B B_n + w_S S = {index:.3f}\\n"
+            f"현재는 w_T=w_R=w_B=w_S=1.0인 임시 계수입니다."
+        )
+        if cautions:
+            explanation += "\\n\\n환경 주의: " + ", ".join(cautions) + "."
+        coefficients, calibration_note = self.personal_calibration()
+        personal_text = "개인 보정 결과: 아직 표시할 수 없습니다. " + calibration_note
+        if coefficients is not None:
+            features = self.current_model_features(bag, mat)
+            predicted = coefficients[0] + sum(coefficients[i+1] * features[i] for i in range(4))
+            predicted = max(0.0, min(4.0, predicted))
+            personal_text = (
+                f"개인 보정 추정 체감 추위: {predicted:.2f} / 4\\n"
+                f"기본 침낭 등급 판정: {verdict}\\n"
+                f"보정식 계수(절편, D_T, D_R, B_n, S): "
+                + ", ".join(f"{c:.3f}" for c in coefficients)
+                + "\\n" + calibration_note
+            )
+        personal_title = QLabel("개인 기록 기반 보정")
+        personal_title.setObjectName("panelTitle")
+        personal_label = QLabel(personal_text)
+        personal_label.setWordWrap(True)
+        personal_label.setObjectName("moduleDesc")
+
+        warning=(
+            "중요: 이 지수는 사용자가 제공한 방정식 구조를 반영한 초기·실험용 모델이며, "
+            "검증된 체온 예측식이나 의학적 안전 판정이 아닙니다. 가중치와 기준 R_ref=4.0은 "
+            "현장 데이터로 보정되지 않은 임시값입니다. 매트 R-value는 침낭 온도 등급에 단순 가감하지 않고 "
+            "별도 단열 변수로 취급합니다. 키·몸무게만으로 체지방·근육량·혈액순환·대사량을 알 수 없습니다. "
+            "Limit는 주의 기준, Extreme은 건강상 위험 경고이며 사용 권장 온도가 아닙니다."
+        )
+
+        dlg=QDialog(self); dlg.setWindowTitle("분석 결과"); dlg.setMinimumWidth(620)
+        lay=QVBoxLayout(dlg)
+        tag=QLabel("LAID-BACK COLD INDEX · 초기 실험 모델"); tag.setObjectName("eyebrow")
+        v=QLabel(verdict); v.setObjectName("detailTitle")
+        msg=QLabel(explanation); msg.setWordWrap(True); msg.setObjectName("moduleDesc")
+        det=QLabel(details); det.setWordWrap(True)
+        warn=QLabel(warning); warn.setWordWrap(True); warn.setObjectName("mutedLabel")
+        lay.addWidget(tag); lay.addWidget(v); lay.addWidget(msg); lay.addWidget(det)
+        lay.addWidget(personal_title); lay.addWidget(personal_label); lay.addWidget(warn)
+        save=QPushButton("실제 캠핑 후 체감 기록하기")
+        def save_and_close():
+            before=len(self.records)
+            self.save_record(bag,mat,verdict)
+            if len(self.records)>before:
+                dlg.accept()
+        save.clicked.connect(save_and_close)
+        lay.addWidget(save)
+        close=QPushButton("닫기"); close.clicked.connect(dlg.reject); lay.addWidget(close)
+        dlg.exec()
+
+    def load_records(self):
+        try:
+            if self.save_path.exists():
+                data=json.loads(self.save_path.read_text(encoding="utf-8"))
+                records=data.get("cold_records",[]) if isinstance(data,dict) else []
+                self.records=[r for r in records if isinstance(r,dict)] if isinstance(records,list) else []
+        except Exception: self.records=[]
+
+    def current_model_features(self,bag,mat):
+        h=self.height.value(); w=self.body_weight.value(); t=self.min_temp.value()
+        spec=str(bag.get("spec",""))
+        def temp(label):
+            m=re.search(label+r"\s*[:=]?\s*(-?\d+(?:\.\d+)?)",spec,re.I)
+            return float(m.group(1)) if m else None
+        comfort=bag.get("comfort_c")
+        if comfort is None: comfort=temp("comfort")
+        dt=max(0.0, (comfort if comfort is not None else t)-t)/10.0
+        ms=str(mat.get("spec","")) if mat else ""
+        rm=re.search(r"R[\s-]?value\s*[:=]?\s*(\d+(?:\.\d+)?)",ms,re.I)
+        structured_r = mat.get("r_value") if mat else None
+        rmat = float(structured_r) if structured_r is not None else (float(rm.group(1)) if rm else None)
+        dr=max(0.0,(4.0-rmat)/4.0) if rmat is not None else 0.0
+        area=0.02350*(h**0.42246)*(w**0.51456)
+        b=area/w
+        bref=(0.02350*(170.0**0.42246)*(70.0**0.51456))/70.0
+        bn=b/bref-1.0
+        return [dt,dr,bn,float(self.sensitivity.currentIndex())]
+
+    def save_record(self,bag,mat,verdict):
+        rating,ok=QInputDialog.getInt(
+            self,"실제 캠핑 후 체감 기록",
+            "실제 야외 취침 후 추위를 얼마나 느꼈나요?\\n0=전혀 춥지 않음, 1=약간, 2=보통, 3=많이 추움, 4=매우 추움",
+            2,0,4,1)
+        if not ok:
+            return
+        data={}
+        try:
+            if self.save_path.exists(): data=json.loads(self.save_path.read_text(encoding="utf-8"))
+        except Exception: data={}
+        rec={"saved_at":datetime.now().isoformat(timespec="minutes"),
+             "height_cm":self.height.value(),"weight_kg":self.body_weight.value(),
+             "sensitivity":self.sensitivity.currentText(),"min_temp_c":self.min_temp.value(),
+             "avg_temp_c":self.avg_temp.value(),"wind_m_s":self.wind.value(),
+             "gust_m_s":self.gust.value(),"humidity_pct":self.humidity.value(),
+             "precipitation":self.precip.currentText(),"ground":self.ground.currentText(),
+             "shelter":self.shelter.currentText(),"ventilation":self.vent.currentText(),
+             "bag":bag.get("name"),"bag_spec":bag.get("spec",""),
+             "bag_comfort_c":bag.get("comfort_c"),"bag_limit_c":bag.get("limit_c"),
+             "bag_extreme_c":bag.get("extreme_c"),
+             "mat":mat.get("name") if mat else None,"mat_spec":mat.get("spec","") if mat else "",
+             "mat_r_value":mat.get("r_value") if mat else None,
+             "verdict":verdict,
+             "features":self.current_model_features(bag,mat),
+             "observed_cold_rating":rating,
+             "model_note":"Laid-back Cold Index 초기 실험 모델; 임시 가중치 및 R_ref=4.0 가정"}
+        if not isinstance(data,dict):
+            data={}
+        if not isinstance(data.get("cold_records"),list):
+            data["cold_records"]=[]
+        data["cold_records"].append(rec)
+        try:
+            self.save_path.parent.mkdir(parents=True,exist_ok=True)
+            temp_path=self.save_path.with_suffix(self.save_path.suffix + ".tmp")
+            temp_path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+            temp_path.replace(self.save_path)
+            self.records=data["cold_records"]
+            QMessageBox.information(self,"기록 저장","실제 캠핑 체감 기록을 저장했습니다.")
+        except Exception as e:
+            QMessageBox.critical(self,"기록 저장 실패",f"개인 기록을 저장하지 못했습니다. 저장 공간과 파일 권한을 확인해 주세요.\n{e}")
+
+    def personal_calibration(self):
+        """Ridge regression trained only on explicit post-trip user ratings."""
+        self.load_records()
+        rows=[]
+        for r in self.records:
+            features=r.get("features")
+            target=r.get("observed_cold_rating")
+            if isinstance(features,list) and len(features)==4 and isinstance(target,(int,float)):
+                rows.append(([1.0]+[float(x) for x in features],float(target)))
+        if len(rows)<8:
+            return None, f"실제 캠핑 후 체감 기록이 {len(rows)}개입니다. 개인 가중치 보정은 최소 8개부터 표시합니다."
+        # Require meaningful variation; repeated identical simulations cannot calibrate weights.
+        if any(max(x[j] for x,_ in rows)-min(x[j] for x,_ in rows)<1e-8 for j in range(1,5)):
+            return None, "기록의 입력 조건 변화가 부족합니다. 서로 다른 기온·매트·신체·민감도 조건의 실제 기록이 더 필요합니다."
+        n=5
+        a=[[0.0]*n for _ in range(n)]
+        b=[0.0]*n
+        ridge=0.25
+        for x,y in rows:
+            for i in range(n):
+                b[i]+=x[i]*y
+                for j in range(n):
+                    a[i][j]+=x[i]*x[j]
+        for i in range(1,n):
+            a[i][i]+=ridge
+        # Gaussian elimination with partial pivoting.
+        for col in range(n):
+            pivot=max(range(col,n),key=lambda rr:abs(a[rr][col]))
+            if abs(a[pivot][col])<1e-10:
+                return None,"기록 조건이 충분히 다양하지 않아 보정식을 계산하지 못했습니다."
+            a[col],a[pivot]=a[pivot],a[col]
+            b[col],b[pivot]=b[pivot],b[col]
+            div=a[col][col]
+            for j in range(col,n): a[col][j]/=div
+            b[col]/=div
+            for rr in range(n):
+                if rr==col: continue
+                factor=a[rr][col]
+                for j in range(col,n): a[rr][j]-=factor*a[col][j]
+                b[rr]-=factor*b[col]
+        return b, f"실제 캠핑 후 체감 기록 {len(rows)}개로 개인 보정식을 계산했습니다. Ridge 정규화 0.25 적용."
+
+    def show_records(self):
+        self.load_records()
+        dlg=QDialog(self); dlg.setWindowTitle("개인 기록"); dlg.resize(560,420)
+        lay=QVBoxLayout(dlg)
+        note=QLabel("작성한 개인 기록은 외부 서버로 전송되지 않으며, 사용자의 컴퓨터에만 저장됩니다.")
+        note.setWordWrap(True); note.setObjectName("mutedLabel"); lay.addWidget(note)
+        view=QTextEdit(); view.setReadOnly(True)
+        if self.records:
+            blocks=[]
+            for i,r in enumerate(reversed(self.records),1):
+                date=str(r.get("saved_at","날짜 정보 없음")).replace("T"," ")
+                blocks.append(
+                    f"[{i}] {date}\\n"
+                    f"판정: {r.get('verdict','정보 없음')}\\n"
+                    f"침낭: {r.get('bag','미선택')}  |  매트: {r.get('mat') or '미선택'}\\n"
+                    f"최저/평균 기온: {r.get('min_temp_c','-')} / {r.get('avg_temp_c','-')} °C\\n"
+                    f"풍속/돌풍: {r.get('wind_m_s','-')} / {r.get('gust_m_s','-')} m/s\\n"
+                    f"습도: {r.get('humidity_pct','-')}%  |  강수: {r.get('precipitation','-')}\\n"
+                    f"지면: {r.get('ground','-')}  |  설영: {r.get('shelter','-')}  |  환기: {r.get('ventilation','-')}\\n"
+                    f"추위 민감도: {r.get('sensitivity','-')}\\n"
+                    f"실제 체감 추위(캠핑 후): {r.get('observed_cold_rating','미기록')} / 4\\n"
+                    f"침낭 스펙 기록: {r.get('bag_spec') or '없음'}\\n"
+                    f"매트 스펙 기록: {r.get('mat_spec') or '없음'}"
+                )
+            view.setPlainText("\\n\\n────────────────────────\\n\\n".join(blocks))
+        else: view.setPlainText("저장된 개인 기록이 없습니다.")
+        lay.addWidget(view)
+        coefficients,cal_note=self.personal_calibration()
+        cal=QLabel("개인 보정: " + cal_note)
+        cal.setWordWrap(True); cal.setObjectName("mutedLabel"); lay.addWidget(cal)
+        close=QPushButton("닫기"); close.clicked.connect(dlg.accept); lay.addWidget(close)
+        dlg.exec()
+
+
+
+class CondensationChecker(QWidget):
+    """Dew-point based condensation risk reference tool."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        outer=QVBoxLayout(self)
+        outer.setContentsMargins(48,34,48,30)
+        outer.setSpacing(14)
+
+        eyebrow=QLabel("LAID-BACK CHECKER  /  MODULE"); eyebrow.setObjectName("eyebrow")
+        title=QLabel("CONDENSATION CHECKER"); title.setObjectName("moduleTitle")
+        desc=QLabel("현장에서 측정한 온습도와 텐트 조건으로 결로 위험을 참고합니다.")
+        desc.setObjectName("moduleDesc")
+        outer.addWidget(eyebrow); outer.addWidget(title); outer.addWidget(desc)
+
+        split=QSplitter(Qt.Orientation.Horizontal)
+        left=QFrame(); left.setObjectName("gearPanel")
+        ll=QVBoxLayout(left); ll.setContentsMargins(16,14,16,14); ll.setSpacing(10)
+        ltitle=QLabel("온습도 측정값"); ltitle.setObjectName("panelTitle"); ll.addWidget(ltitle)
+        f1=QFormLayout()
+        self.out_temp=self.make_spin(-60,50,-8," °C")
+        self.out_hum=self.make_spin(0,100,70," %")
+        self.in_temp=self.make_spin(-40,50,2," °C")
+        self.in_hum=self.make_spin(0,100,65," %")
+        f1.addRow("외부 온도",self.out_temp)
+        f1.addRow("외부 습도",self.out_hum)
+        f1.addRow("내부 온도 (실측)",self.in_temp)
+        f1.addRow("내부 습도 (실측)",self.in_hum)
+        ll.addLayout(f1)
+        info=QLabel("온습도계로 측정한 값을 입력하세요. 측정 위치와 시점에 따라 결과가 달라질 수 있습니다.")
+        info.setObjectName("mutedLabel"); info.setWordWrap(True); ll.addWidget(info)
+
+        right=QFrame(); right.setObjectName("gearPanel")
+        rl=QVBoxLayout(right); rl.setContentsMargins(16,14,16,14); rl.setSpacing(10)
+        rtitle=QLabel("텐트 및 사용 조건"); rtitle.setObjectName("panelTitle"); rl.addWidget(rtitle)
+        f2=QFormLayout()
+        self.people=QComboBox(); self.people.addItems([str(i) for i in range(1,9)])
+        self.people.setCurrentText("1")
+        self.tent=QComboBox(); self.tent.addItems(["더블월","싱글월"])
+        self.ventilation=QComboBox(); self.ventilation.addItems(["환기 불량","보통","양호"])
+        f2.addRow("사용 인원",self.people)
+        f2.addRow("텐트 형태",self.tent)
+        f2.addRow("환기 정도",self.ventilation)
+        rl.addLayout(f2)
+        note=QLabel("환기 상태는 사용자가 판단한 전체적인 공기 흐름 기준입니다.")
+        note.setObjectName("mutedLabel"); note.setWordWrap(True); rl.addWidget(note)
+        rl.addStretch(1)
+
+        split.addWidget(left); split.addWidget(right); split.setSizes([1,1])
+        outer.addWidget(split,1)
+        bottom=QHBoxLayout(); bottom.addStretch(1)
+        self.run_btn=QPushButton("결로 위험 분석하기"); self.run_btn.setObjectName("primaryButton")
+        self.run_btn.clicked.connect(self.analyze)
+        bottom.addWidget(self.run_btn); outer.addLayout(bottom)
+
+    def make_spin(self,lo,hi,val,suffix):
+        w=QDoubleSpinBox(); w.setRange(lo,hi); w.setDecimals(1); w.setValue(val); w.setSuffix(suffix)
+        return w
+
+    @staticmethod
+    def dew_point(temp, humidity):
+        # Magnus approximation over liquid water; reference calculation only.
+        if humidity <= 0:
+            return None
+        a,b=17.62,243.12
+        gamma=math.log(humidity/100.0)+(a*temp)/(b+temp)
+        return (b*gamma)/(a-gamma)
+
+    def analyze(self):
+        ti=self.in_temp.value(); hi=self.in_hum.value()
+        to=self.out_temp.value(); ho=self.out_hum.value()
+        if hi <= 0 or ho <= 0:
+            QMessageBox.information(self,"습도값 확인","습도는 0%보다 크게 입력해 주세요.")
+            return
+        inside_dp=self.dew_point(ti,hi)
+        outside_dp=self.dew_point(to,ho)
+        people=int(self.people.currentText())
+        vent=self.ventilation.currentText()
+        tent=self.tent.currentText()
+
+        # Transparent heuristic, not a physical prediction of fabric surface temperature.
+        risk=0
+        reasons=[]
+        if inside_dp >= to: risk += 2; reasons.append("내부 이슬점이 외부 기온보다 높음")
+        if hi >= 75: risk += 2; reasons.append("내부 습도가 높음")
+        elif hi >= 60: risk += 1; reasons.append("내부 습도가 다소 높음")
+        if people >= 2: risk += min(2, people-1); reasons.append(f"사용 인원 {people}명에 따른 수증기 발생")
+        if tent=="싱글월": risk += 1; reasons.append("싱글월 텐트 구조")
+        if vent=="환기 불량": risk += 2; reasons.append("환기 불량")
+        elif vent=="보통": risk += 1; reasons.append("환기 상태 보통")
+        if risk >= 5: level="높음"
+        elif risk >= 3: level="중간"
+        else: level="낮음"
+        if not reasons: reasons=["입력 조건에서 상대적으로 큰 위험 요인이 적음"]
+
+        dlg=QDialog(self); dlg.setWindowTitle("결로 분석 결과"); dlg.setMinimumWidth(540)
+        lay=QVBoxLayout(dlg)
+        tag=QLabel("CONDENSATION CHECK"); tag.setObjectName("eyebrow")
+        heading=QLabel(f"결로 위험도: {level}"); heading.setObjectName("detailTitle")
+        summary=QLabel("입력한 조건을 바탕으로 한 참고 판정입니다. 실제 결로 발생 여부를 확정하지 않습니다.")
+        summary.setObjectName("moduleDesc"); summary.setWordWrap(True)
+        values=QLabel(
+            f"내부 이슬점: {inside_dp:.1f} °C\n"
+            f"외부 이슬점: {outside_dp:.1f} °C\n"
+            f"내부 측정값: {ti:.1f} °C / {hi:.0f}%\n"
+            f"외부 측정값: {to:.1f} °C / {ho:.0f}%\n"
+            f"텐트: {tent} · 인원: {people}명 · 환기: {vent}"
+        )
+        values.setObjectName("detailValue")
+        reason_title=QLabel("위험 요인"); reason_title.setObjectName("panelTitle")
+        reason_text=QLabel(" · ".join(reasons)); reason_text.setWordWrap(True)
+        tips=[]
+        if vent!="양호": tips.append("가능한 범위에서 환기구를 열어 공기 흐름을 확보하세요.")
+        tips.append("젖은 의류와 장비는 침실 공간과 분리하세요.")
+        tips.append("텐트 내벽에 맺힌 물기는 침낭과 장비에 닿지 않도록 닦아내세요.")
+        if people>=2: tips.append("인원이 많을수록 수증기 발생이 늘 수 있으니 환기에 더 신경 쓰세요.")
+        tips_title=QLabel("결로 예방 팁"); tips_title.setObjectName("panelTitle")
+        tips_text=QLabel(" · ".join(tips)); tips_text.setWordWrap(True)
+        limitation=QLabel(
+            "참고: 이슬점은 Magnus 근사식으로 계산했습니다. 텐트 원단의 실제 표면 온도, "
+            "열교, 공기 흐름, 원단 코팅과 외부 복사냉각은 계산하지 않으므로 이 결과는 "
+            "결로 발생을 보장하거나 배제하지 않습니다."
+        )
+        limitation.setObjectName("mutedLabel"); limitation.setWordWrap(True)
+        close=QPushButton("닫기"); close.clicked.connect(dlg.accept)
+        lay.addWidget(tag); lay.addWidget(heading); lay.addWidget(summary)
+        lay.addWidget(values); lay.addWidget(reason_title); lay.addWidget(reason_text)
+        lay.addWidget(tips_title); lay.addWidget(tips_text); lay.addWidget(limitation); lay.addWidget(close)
+        dlg.exec()
+
+
+
+class WeatherCrosscheck(QWidget):
+    """Hourly forecast comparison using separately selected Open-Meteo model runs."""
+    LOCATIONS = [
+        ("선자령",37.721,128.735,1157,"백패킹 야영지"),
+        ("육백마지기",37.458,128.469,1200,"백패킹 야영지"),
+        ("굴업도",37.190,125.980,50,"백패킹 야영지"),
+        ("비양도",33.405,126.230,100,"백패킹 야영지"),
+        ("황매산",35.483,127.975,1100,"백패킹 야영지"),
+        ("민주지산",36.050,127.850,1241,"백패킹 야영지"),
+        ("태백산",37.096,128.915,1567,"백패킹 야영지"),
+        ("대관령",37.677,128.718,832,"백패킹 야영지"),
+        ("명지산",37.941,127.494,1267,"백패킹 야영지"),
+        ("한라산 어리목",33.393,126.496,970,"백패킹 야영지"),
+        ("난지캠핑장",37.571,126.876,20,"캠핑장"),
+        ("노을캠핑장",37.572,126.874,80,"캠핑장"),
+        ("중랑캠핑숲",37.606,127.109,40,"캠핑장"),
+        ("자라섬 캠핑장",37.819,127.522,60,"캠핑장"),
+        ("연곡해변 캠핑장",37.864,128.850,10,"캠핑장"),
+        ("망상오토캠핑장",37.590,129.090,10,"캠핑장"),
+        ("학암포 오토캠핑장",36.899,126.190,10,"캠핑장"),
+        ("대천해수욕장 캠핑장",36.310,126.510,10,"캠핑장"),
+        ("월악산 닷돈재 야영장",36.850,128.090,300,"캠핑장"),
+        ("지리산 달궁 야영장",35.350,127.570,600,"캠핑장"),
+    ]
+    MODELS = [
+        ("ECMWF IFS", "ecmwf_ifs025"),
+        ("NOAA GFS", "gfs_seamless"),
+        ("DWD ICON", "icon_seamless"),
+    ]
+
+    def __init__(self, save_path=None, parent=None):
+        super().__init__(parent)
+        self.save_path = Path(save_path) if save_path else None
+        self.favorites = set()
+        self.worker = None
+        self.load_favorites()
+        outer=QVBoxLayout(self); outer.setContentsMargins(42,30,42,26); outer.setSpacing(12)
+        head=QHBoxLayout()
+        titles=QVBoxLayout()
+        eyebrow=QLabel("LAID-BACK CHECKER  /  MODULE"); eyebrow.setObjectName("eyebrow")
+        title=QLabel("WEATHER CROSSCHECK"); title.setObjectName("moduleTitle")
+        desc=QLabel("선택한 장소의 시간별 수치예보 모델을 비교합니다.")
+        desc.setObjectName("moduleDesc")
+        titles.addWidget(eyebrow); titles.addWidget(title); titles.addWidget(desc)
+        head.addLayout(titles); head.addStretch(1)
+        outer.addLayout(head)
+
+        controls=QFrame(); controls.setObjectName("gearPanel")
+        cl=QHBoxLayout(controls); cl.setContentsMargins(14,10,14,10); cl.setSpacing(10)
+        self.place=QComboBox()
+        for name,lat,lon,alt,kind in self.LOCATIONS:
+            self.place.addItem(f"{name} · {kind}",(name,lat,lon,alt,kind))
+        self.place.setMinimumWidth(230)
+        self.fav=QPushButton("☆ 즐겨찾기")
+        self.fetch=QPushButton("예보 불러오기"); self.fetch.setObjectName("primaryButton")
+        self.fetch.clicked.connect(self.load_forecast)
+        cl.addWidget(QLabel("장소")); cl.addWidget(self.place,1); cl.addWidget(self.fav); cl.addWidget(self.fetch)
+        outer.addWidget(controls)
+
+        self.status=QLabel("장소를 선택하고 예보 불러오기를 눌러주세요.")
+        self.status.setObjectName("mutedLabel"); outer.addWidget(self.status)
+        self.table=QTableWidget(0,8)
+        self.table.setHorizontalHeaderLabels(["시간","기온","풍속","돌풍","강수확률","강수량","습도","적설"])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setAlternatingRowColors(True)
+        self.table.setObjectName("weatherTable")
+        outer.addWidget(self.table,1)
+
+        self.source=QLabel("자료 출처: Open-Meteo · ECMWF / NOAA / DWD 모델별 자료. CC BY 4.0.")
+        self.source.setObjectName("mutedLabel"); outer.addWidget(self.source)
+        self.place.currentIndexChanged.connect(self.update_favorite_button)
+        self.fav.clicked.connect(self.toggle_favorite)
+        self.update_favorite_button()
+
+    def load_favorites(self):
+        if not self.save_path:
+            return
+        try:
+            data=json.loads(self.save_path.read_text(encoding="utf-8")) if self.save_path.exists() else {}
+            favorites=data.get("weather_favorites", []) if isinstance(data,dict) else []
+            self.favorites={x for x in favorites if isinstance(x,str)} if isinstance(favorites,list) else set()
+        except Exception:
+            self.favorites=set()
+
+    def save_favorites(self):
+        if not self.save_path:
+            return
+        data={}
+        try:
+            if self.save_path.exists(): data=json.loads(self.save_path.read_text(encoding="utf-8"))
+        except Exception: data={}
+        if not isinstance(data, dict):
+            data={}
+        data["weather_favorites"]=sorted(self.favorites)
+        self.save_path.parent.mkdir(parents=True,exist_ok=True)
+        temp_path=self.save_path.with_suffix(self.save_path.suffix + ".tmp")
+        temp_path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+        temp_path.replace(self.save_path)
+
+    def update_favorite_button(self):
+        if not hasattr(self,"fav") or not self.place.currentData(): return
+        name=self.place.currentData()[0]
+        self.fav.setText("★ 즐겨찾기 해제" if name in self.favorites else "☆ 즐겨찾기 추가")
+
+    def toggle_favorite(self):
+        name=self.place.currentData()[0]
+        if name in self.favorites: self.favorites.remove(name)
+        else: self.favorites.add(name)
+        self.save_favorites()
+        self.update_favorite_button()
+
+    def load_forecast(self):
+        from PySide6.QtCore import QThread, Signal
+        from urllib.parse import urlencode
+        import urllib.request, json as _json
+        loc=self.place.currentData()
+        name,lat,lon,alt,kind=loc
+        if self.worker is not None and self.worker.isRunning():
+            return
+        self.fetch.setEnabled(False)
+        self.status.setText(f"{name} 예보를 가져오는 중…")
+        class Worker(QThread):
+            done=Signal(object, str, str)
+            def run(worker_self):
+                result={}
+                errors=[]
+                for label,model in self.MODELS:
+                    params={
+                        "latitude":lat,"longitude":lon,"elevation":alt,
+                        "hourly":"temperature_2m,wind_speed_10m,wind_gusts_10m,precipitation_probability,precipitation,relative_humidity_2m,snowfall",
+                        "forecast_days":3,"timezone":"Asia/Seoul","wind_speed_unit":"ms",
+                        "models":model
+                    }
+                    url="https://api.open-meteo.com/v1/forecast?"+urlencode(params)
+                    try:
+                        req=urllib.request.Request(url,headers={"User-Agent":"Laid-back-Checker/0.1"})
+                        with urllib.request.urlopen(req,timeout=25) as resp:
+                            result[label]=_json.loads(resp.read().decode("utf-8"))
+                    except Exception as e:
+                        errors.append(f"{label}: {e}")
+                worker_self.done.emit(result,"; ".join(errors),name)
+        self.worker=Worker(self)
+        self.worker.done.connect(self.show_forecast)
+        self.worker.start()
+
+    def show_forecast(self, results, errors, requested_name):
+        self.fetch.setEnabled(True)
+        if not results:
+            self.status.setText("예보를 가져오지 못했습니다. 인터넷 연결을 확인해 주세요. "+errors)
+            return
+        # Validate model payloads first; do not assume the first response is usable.
+        model_indexes={}
+        valid_results={}
+        for model,data in results.items():
+            if not isinstance(data,dict):
+                continue
+            hourly_data=data.get("hourly")
+            if not isinstance(hourly_data,dict):
+                continue
+            model_times=hourly_data.get("time",[])
+            if not isinstance(model_times,list):
+                continue
+            valid_results[model]=data
+            model_indexes[model]={stamp:i for i,stamp in enumerate(model_times)
+                                  if isinstance(stamp,str)}
+        results=valid_results
+        if not results:
+            self.status.setText("모델 응답 형식이 올바르지 않습니다. "+errors)
+            return
+        # Select local-time period from 04:00 today through 04:00 tomorrow.
+        times=next(iter(model_indexes.values())).keys()
+        from datetime import datetime, timedelta
+        now=datetime.now()
+        start=now.replace(hour=4,minute=0,second=0,microsecond=0)
+        if now.hour<4: start-=timedelta(days=1)
+        end=start+timedelta(days=1)
+        selected_times=[]
+        for stamp in times:
+            try:
+                dt=datetime.fromisoformat(stamp)
+                if start<=dt<end: selected_times.append(stamp)
+            except Exception:
+                pass
+        selected_times.sort()
+        selected_times=[stamp for stamp in selected_times
+                        if any(stamp in lookup for lookup in model_indexes.values())]
+        if not selected_times:
+            self.status.setText("요청한 시간 범위의 예보 데이터가 없습니다. 다른 시간에 다시 시도해 주세요.")
+            return
+        fields=[("temperature_2m","기온","°C"),("wind_speed_10m","풍속","m/s"),
+                ("wind_gusts_10m","돌풍","m/s"),("precipitation_probability","강수확률","%"),
+                ("precipitation","강수량","mm"),("relative_humidity_2m","습도","%"),
+                ("snowfall","적설","cm")]
+        headers=["시간"]
+        for model in results:
+            headers += [f"{model} {label}" for key,label,unit in fields]
+        headers += ["평균 기온","평균 풍속"]
+        self.table.clear()
+        self.table.setColumnCount(len(headers)); self.table.setHorizontalHeaderLabels(headers)
+        self.table.setRowCount(len(selected_times))
+        for r,stamp in enumerate(selected_times):
+            dt=datetime.fromisoformat(stamp)
+            self.table.setItem(r,0,QTableWidgetItem(dt.strftime("%m/%d %H:%M")))
+            temps=[]; winds=[]
+            for c,(model,data) in enumerate(results.items()):
+                h=data.get("hourly",{})
+                idx=model_indexes[model].get(stamp)
+                for j,(key,label,unit) in enumerate(fields):
+                    arr=h.get(key,[])
+                    value=arr[idx] if isinstance(arr,list) and idx is not None and idx<len(arr) else None
+                    if key=="temperature_2m" and isinstance(value,(int,float)): temps.append(value)
+                    if key=="wind_speed_10m" and isinstance(value,(int,float)): winds.append(value)
+                    text=f"{value:.1f}" if isinstance(value,(int,float)) else "--"
+                    self.table.setItem(r,1+c*len(fields)+j,QTableWidgetItem(text))
+            self.table.setItem(r,len(headers)-2,QTableWidgetItem("--" if not temps else f"{sum(temps)/len(temps):.1f}"))
+            self.table.setItem(r,len(headers)-1,QTableWidgetItem("--" if not winds else f"{sum(winds)/len(winds):.1f}"))
+        self.status.setText(f"{requested_name} · {start:%Y-%m-%d 04:00} ~ {end:%m-%d 04:00} · 모델 {len(results)}개 응답"+(f" · 일부 실패: {errors}" if errors else ""))
+        self.source.setText("자료 출처: Open-Meteo (CC BY 4.0). ECMWF·NOAA·DWD 모델 결과를 Open-Meteo에서 조회합니다. 모델별 예측은 서로 다르며 평균은 응답 모델만 계산합니다.")
+
+
+
+class RestrictionMap(QWidget):
+    """National overview UI. Only verified legal restriction records may be colored red."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        outer=QVBoxLayout(self); outer.setContentsMargins(42,30,42,26); outer.setSpacing(12)
+        eyebrow=QLabel("LAID-BACK CHECKER  /  MODULE"); eyebrow.setObjectName("eyebrow")
+        title=QLabel("CAMP RESTRICTION MAP"); title.setObjectName("moduleTitle")
+        desc=QLabel("전국 개략 위치도 · 현재 공식 제한구역 데이터 미등록")
+        desc.setObjectName("moduleDesc")
+        outer.addWidget(eyebrow); outer.addWidget(title); outer.addWidget(desc)
+
+        body=QHBoxLayout(); body.setSpacing(14)
+        self.map_view=KoreaMapCanvas()
+        body.addWidget(self.map_view, 3)
+
+        side=QFrame(); side.setObjectName("gearPanel")
+        sl=QVBoxLayout(side); sl.setContentsMargins(16,16,16,16); sl.setSpacing(12)
+        key=QLabel("지도 범례"); key.setObjectName("panelTitle"); sl.addWidget(key)
+        sl.addWidget(self.legend_row("#D94A45","야영 불가","공식 금지 근거 확인"))
+        sl.addWidget(self.legend_row("#858B86","야영 여부 확인 필요","공식 자료 추가 확인 필요"))
+        sep=QFrame(); sep.setFrameShape(QFrame.Shape.HLine); sep.setObjectName("separator"); sl.addWidget(sep)
+        self.detail_title=QLabel("구역을 선택하세요"); self.detail_title.setObjectName("detailTitle")
+        self.detail=QLabel("지도에 표시된 구역을 선택하면 제한 사유와 공식 출처를 확인할 수 있습니다.")
+        self.detail.setWordWrap(True); self.detail.setObjectName("mutedLabel")
+        sl.addWidget(self.detail_title); sl.addWidget(self.detail)
+        sl.addStretch(1)
+        caution=QLabel("주의: 지도에 표시가 없다고 야영이 허용되는 것은 아닙니다. 사유지 및 별도 관리 규정은 현장에서 추가 확인하세요.")
+        caution.setWordWrap(True); caution.setObjectName("mutedLabel")
+        sl.addWidget(caution)
+        body.addWidget(side,2); outer.addLayout(body,1)
+
+        self.map_view.regionSelected.connect(self.show_region)
+        self.show_region("대한민국")
+
+    def legend_row(self,color,title,sub):
+        box=QHBoxLayout()
+        swatch=QLabel(); swatch.setFixedSize(12,12); swatch.setStyleSheet(f"background:{color}; border-radius:3px;")
+        texts=QVBoxLayout()
+        a=QLabel(title); a.setObjectName("panelTitle")
+        b=QLabel(sub); b.setObjectName("mutedLabel")
+        texts.addWidget(a); texts.addWidget(b)
+        box.addWidget(swatch,alignment=Qt.AlignmentFlag.AlignTop); box.addLayout(texts,1)
+        wrap=QWidget(); wrap.setLayout(box); return wrap
+
+    def show_region(self,region):
+        self.detail_title.setText(region)
+        self.detail.setText(
+            "현재는 지역 선택용 개략 지도만 제공하며, 공식 제한구역 데이터는 등록되어 있지 않습니다.\n\n"
+            "따라서 이 지역을 야영 불가 또는 허용으로 단정할 수 없습니다. "
+            "실제 출발 전에는 지자체 고시·공고와 관리기관 안내를 반드시 확인하세요."
+        )
+
+
+class KoreaMapCanvas(QWidget):
+    """Stylized peninsula overview; not a cadastral or legal boundary map."""
+    regionSelected=Signal(str)
+
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(420,480)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.regions=[
+            ("수도권",0.44,0.22),("강원권",0.65,0.25),("충청권",0.43,0.48),
+            ("전라권",0.35,0.70),("경상권",0.66,0.62),("제주",0.31,0.91)
+        ]
+        self.selected="대한민국"
+
+    def paintEvent(self,event):
+        p=QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(self.rect(),QColor("#171d18"))
+        w,h=self.width(),self.height()
+        # Stylized mainland silhouette for visual navigation only.
+        pts=[
+            (0.48,0.06),(0.57,0.10),(0.61,0.17),(0.70,0.19),(0.73,0.27),
+            (0.68,0.34),(0.73,0.42),(0.68,0.50),(0.72,0.57),(0.65,0.65),
+            (0.62,0.75),(0.54,0.82),(0.48,0.78),(0.43,0.70),(0.35,0.67),
+            (0.31,0.59),(0.35,0.52),(0.30,0.44),(0.35,0.36),(0.34,0.28),
+            (0.40,0.22),(0.39,0.14)
+        ]
+        poly=QPolygonF([QPointF(x*w,y*h) for x,y in pts])
+        p.setPen(QColor("#64715c")); p.setBrush(QColor("#303b30")); p.drawPolygon(poly)
+        # Subtle regional guide lines; deliberately not legal boundaries.
+        p.setPen(QColor("#596454"))
+        p.drawLine(int(w*.34),int(h*.39),int(w*.68),int(h*.39))
+        p.drawLine(int(w*.33),int(h*.55),int(w*.70),int(h*.55))
+        p.drawLine(int(w*.43),int(h*.20),int(w*.43),int(h*.69))
+        p.drawLine(int(w*.57),int(h*.18),int(w*.57),int(h*.74))
+        p.setBrush(QColor("#303b30")); p.setPen(QColor("#64715c"))
+        p.drawEllipse(int(w*.22),int(h*.87),int(w*.11),int(h*.055))
+        p.setPen(QColor("#aab29f")); p.setFont(QFont("Malgun Gothic",10))
+        for name,x,y in self.regions:
+            p.drawText(int(w*x-22),int(h*y),name)
+        p.setPen(QColor("#7f897a")); p.setFont(QFont("Malgun Gothic",8))
+        p.drawText(12,h-12,"개략 위치도 · 법적 경계도 아님")
+        p.end()
+
+    def mousePressEvent(self,event):
+        w,h=self.width(),self.height()
+        x,y=event.position().x()/w,event.position().y()/h
+        nearest=min(self.regions,key=lambda r:(r[1]-x)**2+(r[2]-y)**2)
+        self.regionSelected.emit(nearest[0])
+
+
+
+class SettingsPage(QWidget):
+    def __init__(self, save_path, parent=None):
+        super().__init__(parent)
+        self.save_path=Path(save_path)
+        outer=QVBoxLayout(self); outer.setContentsMargins(48,38,48,34); outer.setSpacing(16)
+        eyebrow=QLabel("LAID-BACK CHECKER  /  SETTINGS"); eyebrow.setObjectName("eyebrow")
+        title=QLabel("SETTINGS"); title.setObjectName("moduleTitle")
+        desc=QLabel("개인 데이터 백업과 복원, 프로그램 정보를 관리합니다."); desc.setObjectName("moduleDesc")
+        outer.addWidget(eyebrow); outer.addWidget(title); outer.addWidget(desc)
+        panel=QFrame(); panel.setObjectName("gearPanel"); lay=QVBoxLayout(panel); lay.setContentsMargins(20,18,20,18); lay.setSpacing(12)
+        h=QLabel("개인 데이터 관리"); h.setObjectName("panelTitle"); lay.addWidget(h)
+        note=QLabel("장비 목록, 즐겨찾기, 개인 기록은 이 컴퓨터에 저장됩니다. 백업 파일을 안전한 위치에 보관하세요.")
+        note.setWordWrap(True); note.setObjectName("mutedLabel"); lay.addWidget(note)
+        row=QHBoxLayout(); backup=QPushButton("데이터 백업"); restore=QPushButton("백업 복원")
+        backup.setObjectName("primaryButton"); backup.clicked.connect(self.backup); restore.clicked.connect(self.restore)
+        row.addWidget(backup); row.addWidget(restore); row.addStretch(1); lay.addLayout(row)
+        self.path_label=QLabel(f"저장 위치: {self.save_path}"); self.path_label.setWordWrap(True); self.path_label.setObjectName("mutedLabel"); lay.addWidget(self.path_label)
+        outer.addWidget(panel)
+        about=QFrame(); about.setObjectName("gearPanel"); al=QVBoxLayout(about); al.setContentsMargins(20,18,20,18)
+        ah=QLabel("프로그램 정보"); ah.setObjectName("panelTitle")
+        al.addWidget(ah); al.addWidget(QLabel(f"{APP_NAME} {VERSION}")); al.addWidget(QLabel("개인정보는 외부 서버로 전송하지 않도록 설계되었습니다. 날씨 조회 시에는 예보 요청에 필요한 위치 좌표가 Open-Meteo로 전송됩니다."))
+        outer.addWidget(about); outer.addStretch(1)
+
+    def backup(self):
+        if not self.save_path.exists():
+            QMessageBox.information(self,"백업할 데이터 없음","아직 저장된 개인 데이터가 없습니다."); return
+        target,_=QFileDialog.getSaveFileName(self,"개인 데이터 백업","my_save_backup.json","JSON 파일 (*.json)")
+        if not target: return
+        try:
+            if Path(target).resolve() == self.save_path.resolve():
+                raise ValueError("현재 사용 중인 데이터 파일과 다른 위치에 백업해 주세요.")
+            shutil.copy2(self.save_path,target)
+            QMessageBox.information(self,"백업 완료","개인 데이터 백업 파일을 저장했습니다.")
+        except Exception as e: QMessageBox.critical(self,"백업 실패",str(e))
+
+    def restore(self):
+        source,_=QFileDialog.getOpenFileName(self,"백업 파일 선택","","JSON 파일 (*.json)")
+        if not source: return
+        try:
+            data=json.loads(Path(source).read_text(encoding="utf-8"))
+            if not isinstance(data,dict): raise ValueError("올바른 백업 파일 형식이 아닙니다.")
+            allowed = {"gear_items": list, "cold_records": list, "weather_favorites": list}
+            for key, expected in allowed.items():
+                if key in data and not isinstance(data[key], expected):
+                    raise ValueError(f"백업 데이터 '{key}' 항목의 형식이 올바르지 않습니다.")
+            if not any(key in data for key in allowed):
+                raise ValueError("Laid-back Checker 백업 데이터로 확인되지 않습니다.")
+            self.save_path.parent.mkdir(parents=True,exist_ok=True)
+            if self.save_path.exists():
+                shutil.copy2(self.save_path,self.save_path.with_suffix(".before_restore.json"))
+            temp_path=self.save_path.with_suffix(self.save_path.suffix + ".tmp")
+            temp_path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+            temp_path.replace(self.save_path)
+            QMessageBox.information(self,"복원 완료","백업 데이터를 복원했습니다. 변경 내용은 프로그램을 다시 시작하면 반영됩니다.")
+        except Exception as e: QMessageBox.critical(self,"복원 실패",f"백업 파일을 읽지 못했습니다.\n{e}")
+
 
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -97,7 +1333,7 @@ class MainWindow(QMainWindow):
         version.setAlignment(Qt.AlignmentFlag.AlignCenter)
         side_layout.addWidget(version)
 
-        self.sidebar_anim = QPropertyAnimation(self.sidebar, b"minimumWidth", self)
+        self.sidebar_anim = QPropertyAnimation(self, b"sidebarWidth", self)
         self.sidebar_anim.setDuration(190)
         self.sidebar_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.sidebar.installEventFilter(self)
@@ -105,28 +1341,49 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.stack.setObjectName("contentStack")
         self.stack.addWidget(self.make_home())
-        for title, desc in [
-            ("WEATHER CROSSCHECK", "장소별 예보와 수치모델을 비교합니다."),
-            ("GEAR MANAGER", "장비를 등록하고 이번 캠핑에 가져갈 장비를 선택합니다."),
-            ("COLD SIMULATOR", "침낭과 매트, 환경 조건을 바탕으로 보온 적합성을 참고합니다."),
-            ("CONDENSATION CHECKER", "실측 온습도와 환기 조건으로 결로 위험을 살펴봅니다."),
-            ("CAMP RESTRICTION MAP", "공개된 공식 자료로 확인된 야영 제한 구역을 표시합니다."),
-            ("SETTINGS", "데이터 백업과 복원, 프로그램 정보를 관리합니다."),
-        ]:
-            self.stack.addWidget(self.make_placeholder(title, desc))
+        save_dir = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
+        self.save_path = save_dir / "my_save.json"
+        save_dir.mkdir(parents=True, exist_ok=True)
+        self.stack.addWidget(WeatherCrosscheck(self.save_path))
+        self.stack.addWidget(GearManager(self.save_path))
+        self.stack.addWidget(ColdSimulator(self.save_path))
+        self.stack.addWidget(CondensationChecker())
+        self.stack.addWidget(RestrictionMap())
+        self.stack.addWidget(SettingsPage(self.save_path))
 
-        outer.addWidget(self.sidebar)
+        # Sidebar floats above the content; expanding it does not push the page.
+        self.sidebar.setParent(base)
         outer.addWidget(self.stack, 1)
         self.setCentralWidget(base)
+        self.sidebar.setGeometry(0, 0, 68, base.height())
+        self.sidebar.raise_()
         self.setStyleSheet(self.stylesheet())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "sidebar") and self.centralWidget():
+            self.sidebar.setGeometry(0, 0, self.sidebar.width(), self.centralWidget().height())
+            self.sidebar.raise_()
 
     def eventFilter(self, obj, event):
         if obj is self.sidebar:
             if event.type() == event.Type.Enter:
+                for btn in self.nav_buttons:
+                    btn.set_expanded(True)
                 self.animate_sidebar(224)
             elif event.type() == event.Type.Leave:
                 self.animate_sidebar(68)
+                for btn in self.nav_buttons:
+                    btn.set_expanded(False)
         return super().eventFilter(obj, event)
+
+    def get_sidebar_width(self):
+        return self.sidebar.width()
+
+    def set_sidebar_width(self, width):
+        self.sidebar.setFixedWidth(width)
+
+    sidebarWidth = Property(int, get_sidebar_width, set_sidebar_width)
 
     def animate_sidebar(self, width):
         self.sidebar_anim.stop()
@@ -232,6 +1489,21 @@ class MainWindow(QMainWindow):
         QLabel#moduleDesc { color: #a6aa9e; font-size: 14px; }
         QFrame#separator { color: #343b32; }
         QLabel#moduleHint { color: #81897b; font-size: 12px; }
+        QFrame#gearPanel { background: #202620; border: 1px solid #343d32; border-radius: 12px; }
+        QFrame#gearRow { background: #252d25; border: 1px solid #303a30; border-radius: 7px; }
+        QFrame#totalBox { background: #303b2c; border: 1px solid #485640; border-radius: 8px; }
+        QLabel#panelTitle { color: #e9e9df; font-size: 15px; font-weight: 600; }
+        QLabel#detailTitle { color: #f0eee5; font-size: 21px; font-weight: 600; }
+        QLabel#detailValue { color: #b9c69d; font-size: 18px; font-weight: 600; }
+        QLabel#mutedLabel { color: #9aa392; font-size: 11px; }
+        QLabel#totalValue { color: #e4ebd4; font-size: 15px; font-weight: 600; }
+        QPushButton#gearNameButton { color: #e7e8df; background: transparent; border: 0; text-align: left; padding: 6px; }
+        QPushButton#gearNameButton:hover { color: #c2d19f; }
+        QPushButton#primaryButton { color: #f0eee5; background: #596b46; border: 1px solid #71865a; border-radius: 7px; padding: 9px 15px; }
+        QPushButton#primaryButton:hover { background: #687d51; }
+        QDialog { background: #202620; }
+        QLineEdit, QComboBox, QDoubleSpinBox, QTextEdit { background: #141914; color: #e8e7df; border: 1px solid #465142; border-radius: 5px; padding: 6px; }
+        QCheckBox { spacing: 8px; }
         """
 
 def main():
