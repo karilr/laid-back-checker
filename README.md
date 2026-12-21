@@ -21,6 +21,13 @@ Windows desktop toolkit for camping and backpacking.
 - Stroke samples are distance-filtered and only the changed canvas region is refreshed.
 - Packed-weight changes update the total without rebuilding the entire gear list.
 
+## Cold Simulator model selection
+- **Legacy model (default):** preserves the existing Comfort / Limit / Extreme sleeping-bag temperature comparison. Mat R-value and body/environment details are shown as reference information or cautions; they do not change the legacy verdict.
+- **SWP v1 · BETA:** the *Severe Cold Weather Prediction Model*. It starts with the same sleeping-bag temperature band, then checks the sleeping pad as a separate limiting condition. As a provisional beta rule, a manufacturer-facing US/ASTM-style pad R-value below 4.0 downgrades the result by one level. R-value is never converted directly into °C. Wind, wetness, precipitation, ventilation, and personal sensitivity are shown as cautions rather than unverified numeric penalties. Height, weight, and average temperature are not numerically adjusted in SWP v1 yet.
+- SWP v1 records are tagged separately and are not mixed into legacy personal calibration. The SWP-specific calibration is not active yet.
+- SWP v1 is an experimental reference model, not a validated safety or medical predictor. The R-value threshold is provisional and must be evaluated against real camping records before being treated as a reliable general rule.
+
+
 ## Local data and privacy
 The app stores personal data in the operating system's application-data directory as `my_save.json`. It is not uploaded by the app. Weather requests send the selected place's latitude/longitude and forecast parameters to Open-Meteo. No account or API key is required for the free non-commercial service; follow Open-Meteo attribution and terms when distributing.
 
@@ -56,7 +63,7 @@ The cold and condensation modules use simplified reference heuristics, not valid
 - Heavier modules are created on first use rather than at application startup.
 - The map no longer decodes and rebuilds 252 vector boundary geometries at runtime.
 - Personal calibration records can be selected and deleted independently of other saved data.
-- The cold-simulator calculation engine is intentionally unchanged pending separate research.
+- The legacy cold-simulator calculation engine remains the default and is unchanged. SWP v1 is available as an optional beta comparison model.
 
 
 ## Navigation and UI update
@@ -64,3 +71,15 @@ The cold and condensation modules use simplified reference heuristics, not valid
 - Sidebar labels use a larger readable size and include the searchable Camping Guide.
 - Gear-set deletion removes only the selected saved set and never alters the current gear list.
 - Map PNG assets are normalized to true-colour formats and the whole assets folder is bundled in the Windows build.
+
+
+## v0.1.2 UI / backup refinements
+
+- Home remains a clean landing screen; navigation is accessed from the sidebar.
+- Sidebar navigation uses consistent monochrome line icons, grouped modules, and a compact Settings item at the bottom.
+- Cold Simulator page title uses the English module name `COLD SIMULATOR`.
+- A user-selected backup file path can be remembered and reused for future backups.
+
+## SWP v1 beta module
+
+`swp_v1_engine.py` contains the **Severe Cold Weather Prediction Model (SWP v1)**. The Cold Simulator keeps the legacy evaluator selected by default; users can switch to `SWP v1 · BETA` for a provisional comparison. SWP v1 begins with the sleeping-bag temperature band, checks the pad R-value separately, and presents environmental factors as cautions rather than inventing unsupported temperature penalties. A product-label US/ASTM-style pad R-value below 4.0 triggers one provisional grade downgrade. This is an experimental heuristic, not a validated universal winter threshold. SWP v1 records are kept separate from legacy personal calibration.

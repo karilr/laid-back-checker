@@ -6,7 +6,7 @@ import math
 import shutil
 from pathlib import Path
 from datetime import datetime
-from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, Property, QStandardPaths, Signal, QPoint, QPointF
+from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, Property, QStandardPaths, Signal, QPoint, QPointF, QSize
 from PySide6.QtGui import QPainter, QColor, QFont, QDesktopServices, QIcon, QPixmap, QImage, QPen, QPolygonF, QLinearGradient
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QToolButton,
@@ -17,6 +17,9 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QHeaderView, QDialogButtonBox, QInputDialog, QDateEdit, QLayout
 )
 from PySide6.QtCore import QUrl, QDate, QRectF
+
+# SWP v1 (Severe Cold Weather Prediction Model) is selectable as a beta evaluator; legacy remains default.
+import swp_v1_engine  # noqa: F401
 
 APP_NAME = "Laid-back Checker"
 VERSION = "v0.1.2"
@@ -127,34 +130,48 @@ class WholeFieldDateEdit(QDateEdit):
             self._calendar_popup.close()
 
 
-# (icon, label, stacked-page index). Home is intentionally accessed only by the logo.
-NAV_ITEMS = [
-    ("◷", "날씨 교차분석", 1),
-    ("▤", "장비 관리", 2),
-    ("❄", "혹한기 시뮬레이터", 3),
-    ("◌", "결로 계산기", 4),
-    ("⌖", "야영 제한 지도", 5),
-    ("▧", "캠핑 가이드", 6),
-    ("⚙", "설정", 7),
+# Navigation is grouped by use. Home is intentionally accessed only by the logo.
+NAV_GROUPS = [
+    [
+        ("nav_weather.png", "날씨 교차분석", 1),
+        ("nav_gear.png", "장비 관리", 2),
+        ("nav_cold.png", "혹한기 시뮬레이터", 3),
+    ],
+    [
+        ("nav_condensation.png", "결로 계산기", 4),
+        ("nav_map.png", "야영 제한 지도", 5),
+        ("nav_guide.png", "캠핑 가이드", 6),
+    ],
 ]
+SETTINGS_NAV = ("nav_settings.png", "설정", 7)
+
 
 class NavButton(QPushButton):
-    def __init__(self, icon, label, index, callback):
-        super().__init__(icon)
-        self.icon_text = icon
+    """Consistent icon/text navigation button with a stable icon column."""
+    def __init__(self, icon_file, label, index, callback, compact=False):
+        super().__init__()
         self.label_text = label
+        self.icon_file = icon_file
         self.index = index
         self.expanded = False
+        self.compact = compact
+        self.setIcon(QIcon(str(resource_path(f"assets/{icon_file}"))))
+        self.setIconSize(QSize(22 if not compact else 19, 22 if not compact else 19))
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(54)
+        self.setFixedHeight(44 if compact else 54)
         self.setObjectName("navButton")
+        self.setProperty("expanded", False)
+        self.setProperty("compact", compact)
         self.setToolTip(label)
         self.clicked.connect(lambda: callback(index))
 
     def set_expanded(self, expanded):
         self.expanded = expanded
-        self.setText(f"{self.icon_text}   {self.label_text}" if expanded else self.icon_text)
+        self.setText(self.label_text if expanded else "")
+        self.setProperty("expanded", expanded)
         self.setToolTip("" if expanded else self.label_text)
+        self.style().unpolish(self)
+        self.style().polish(self)
 
 
 
@@ -163,7 +180,7 @@ class GearDialog(QDialog):
     PACK_KEYS = ("pack_shape", "pack_length_cm", "pack_width_cm", "pack_height_cm")
     DETAIL_DEFS = {
         "텐트": [("season", "사용 계절", ["3계절", "4계절"])],
-        "매트": [("r_value", "R-value", None)],
+        "매트": [("r_value", "R-value (US/ASTM 표기)", None)],
         "침낭": [
             ("comfort_c", "Comfort 온도", None),
             ("limit_c", "Limit 온도", None),
@@ -422,6 +439,11 @@ class GearDialog(QDialog):
                     widget.setRange(-80 if key.endswith("_c") else 0, 100 if key.endswith("_c") else 100)
                     widget.setDecimals(1)
                     widget.setSpecialValueText("미입력")
+                    if key == "r_value":
+                        widget.setToolTip(
+                            "SWP v1 베타는 제조사 제품 표기의 US/ASTM식 R-value 숫자를 전제로 합니다. "
+                            "RSI(m²·K/W) 값은 그대로 입력하지 마세요."
+                        )
                     if self.field_values.get(key) is not None:
                         widget.setValue(float(self.field_values[key]))
                 self.detail_fields[key] = widget
@@ -940,20 +962,58 @@ class ColdSimulator(QWidget):
         super().__init__(parent)
         self.save_path = Path(save_path)
         self.records = []
+        self.current_model = "legacy"  # Legacy model remains the default.
         self.load_records()
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(26, 26, 28, 24)
         outer.setSpacing(12)
-        eyebrow = QLabel("LAID-BACK CHECKER  /  COLD")
+        eyebrow = QLabel("LAID-BACK CHECKER  /  COLD SIMULATOR")
         eyebrow.setObjectName("eyebrow")
-        title = QLabel("혹한기 시뮬레이터")
+        title = QLabel("COLD SIMULATOR")
         title.setObjectName("moduleTitle")
         desc = QLabel("사용 장비와 야영 조건을 바탕으로 보온 적합성을 참고합니다.")
         desc.setObjectName("moduleDesc")
         outer.addWidget(eyebrow)
         outer.addWidget(title)
         outer.addWidget(desc)
+
+        # Model selector: legacy stays the default; SWP v1 is explicitly marked beta.
+        model_bar = QFrame()
+        model_bar.setObjectName("modelPicker")
+        model_row = QHBoxLayout(model_bar)
+        model_row.setContentsMargins(12, 8, 12, 8)
+        model_row.setSpacing(8)
+        model_label = QLabel("예측 모델")
+        model_label.setObjectName("mutedLabel")
+        model_row.addWidget(model_label)
+        self.legacy_model_btn = QPushButton("기존 모델")
+        self.legacy_model_btn.setCheckable(True)
+        self.legacy_model_btn.setMinimumHeight(32)
+        self.legacy_model_btn.clicked.connect(lambda: self.set_model_mode("legacy"))
+        self.swp_model_btn = QPushButton("SWP v1")
+        self.swp_model_btn.setCheckable(True)
+        self.swp_model_btn.setMinimumHeight(32)
+        self.swp_model_btn.clicked.connect(lambda: self.set_model_mode("swp_v1"))
+        beta_badge = QLabel("BETA")
+        beta_badge.setObjectName("betaBadge")
+        beta_badge.setToolTip("실험 단계 모델입니다. 결과는 참고용이며 검증된 안전 판정이 아닙니다.")
+        model_row.addWidget(self.legacy_model_btn)
+        model_row.addWidget(self.swp_model_btn)
+        model_row.addWidget(beta_badge)
+        model_row.addStretch(1)
+        self.model_info_btn = QPushButton("모델 안내")
+        self.model_info_btn.setMinimumHeight(30)
+        self.model_info_btn.clicked.connect(self.show_model_guide)
+        model_row.addWidget(self.model_info_btn)
+        model_bar.setStyleSheet("""
+            QFrame#modelPicker { background: #1d241e; border: 1px solid #343f35; border-radius: 10px; }
+            QPushButton { padding: 5px 14px; border-radius: 7px; }
+            QPushButton:checked { background: #71805e; color: #f3f2e9; border: 1px solid #8e9c77; }
+            QLabel#betaBadge { color: #d8c58b; background: #3b3522; border: 1px solid #665a35; border-radius: 5px; padding: 3px 6px; font-size: 9px; font-weight: 700; letter-spacing: 1px; }
+        """)
+        outer.addWidget(model_bar)
+        self.set_model_mode("legacy")
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
@@ -1097,6 +1157,99 @@ class ColdSimulator(QWidget):
         bottom.addWidget(self.analyze)
         outer.addLayout(bottom)
 
+    def set_model_mode(self, model_id):
+        """Switch the evaluator used by the next analysis; legacy is the default."""
+        self.current_model = "swp_v1" if model_id == "swp_v1" else "legacy"
+        self.legacy_model_btn.setChecked(self.current_model == "legacy")
+        self.swp_model_btn.setChecked(self.current_model == "swp_v1")
+        if hasattr(self, "analyze"):
+            self.analyze.setText("분석하기 · SWP v1 BETA" if self.current_model == "swp_v1" else "분석하기")
+
+    def show_model_guide(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("예측 모델 안내")
+        dlg.resize(620, 520)
+        dlg.setStyleSheet("""
+            QDialog { background: #171c18; color: #e8e9df; }
+            QFrame#guideCard { background: #222a23; border: 1px solid #39443a; border-radius: 10px; }
+            QLabel#guideTitle { color: #f1f1e8; font-size: 15px; font-weight: 700; }
+            QLabel#guideText { color: #cbd1c4; font-size: 12px; }
+            QLabel#guideBeta { color: #d8c58b; font-size: 10px; font-weight: 700; }
+            QPushButton { min-height: 34px; padding: 4px 14px; }
+        """)
+        root = QVBoxLayout(dlg)
+        root.setContentsMargins(18, 18, 18, 16)
+        root.setSpacing(10)
+        intro = QLabel(
+            "같은 장비와 환경 정보를 서로 다른 방식으로 평가합니다. "
+            "기본값은 기존 모델이며, SWP v1은 비교·시험을 위한 베타 모델입니다."
+        )
+        intro.setWordWrap(True)
+        intro.setObjectName("guideText")
+        root.addWidget(intro)
+
+        legacy_card = QFrame()
+        legacy_card.setObjectName("guideCard")
+        legacy_layout = QVBoxLayout(legacy_card)
+        legacy_layout.setContentsMargins(14, 12, 14, 12)
+        legacy_title = QLabel("기존 모델 · 기본")
+        legacy_title.setObjectName("guideTitle")
+        legacy_body = QLabel(
+            "침낭의 Comfort·Limit·Extreme 등급과 예상 최저기온을 비교해 기본 판정을 냅니다. "
+            "매트 R-value, 신체 조건, 바람과 습기 등은 참고 정보나 주의 문구로 보여주며, "
+            "현재 최종 등급을 직접 바꾸지는 않습니다. 기존 개인 기록 기반 보정도 이 모델에 연결됩니다."
+        )
+        legacy_body.setObjectName("guideText")
+        legacy_body.setWordWrap(True)
+        legacy_layout.addWidget(legacy_title)
+        legacy_layout.addWidget(legacy_body)
+        root.addWidget(legacy_card)
+
+        swp_card = QFrame()
+        swp_card.setObjectName("guideCard")
+        swp_layout = QVBoxLayout(swp_card)
+        swp_layout.setContentsMargins(14, 12, 14, 12)
+        swp_head = QHBoxLayout()
+        swp_title = QLabel("SWP v1 · Severe Cold Weather Prediction Model")
+        swp_title.setObjectName("guideTitle")
+        swp_beta = QLabel("BETA")
+        swp_beta.setObjectName("guideBeta")
+        swp_head.addWidget(swp_title)
+        swp_head.addWidget(swp_beta)
+        swp_head.addStretch(1)
+        swp_body = QLabel(
+            "침낭 온도 등급으로 1차 판정한 뒤, 매트 R-value를 별도의 제한 조건으로 확인합니다. "
+            "제조사 제품 표기(일반적인 US/ASTM식) R-value가 임시 참고선(4.0)보다 낮으면 한 단계 보수적으로 조정합니다. "
+            "R-value를 ℃로 환산하지 않습니다. RSI(m²·K/W)만 표기된 값은 제조사 US식 R-value와 다르므로 그대로 입력하지 마세요. "
+            "키·몸무게·평균기온은 현재 SWP v1 판정 점수에 수치로 반영하지 않습니다. "
+            "개인 추위 민감도는 높은 경우 경고로만 표시합니다. 바람·강수·습윤·환기 역시 "
+            "현재 검증된 환산계수가 없어 경고로 표시합니다. "
+            "SWP v1 전용 개인 보정은 아직 적용하지 않으며, "
+            "기존 모델의 학습 기록과 섞지 않습니다."
+        )
+        swp_body.setObjectName("guideText")
+        swp_body.setWordWrap(True)
+        swp_layout.addLayout(swp_head)
+        swp_layout.addWidget(swp_body)
+        root.addWidget(swp_card)
+
+        caution = QLabel(
+            "두 모델 모두 실제 체온·저체온증 발생 여부를 예측하거나 야영 안전을 보장하지 않습니다. "
+            "SWP v1의 R-value 참고선과 판정 조정은 베타 단계의 임시 규칙이며, 실제 사용자 데이터로 검증·개선해야 합니다."
+        )
+        caution.setObjectName("guideText")
+        caution.setWordWrap(True)
+        root.addWidget(caution)
+        root.addStretch(1)
+        close = QPushButton("닫기")
+        close.setObjectName("primaryButton")
+        close.clicked.connect(dlg.accept)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(close)
+        root.addLayout(row)
+        dlg.exec()
+
     def showEvent(self, event):
         super().showEvent(event)
         self.refresh_gear_choices()
@@ -1133,6 +1286,7 @@ class ColdSimulator(QWidget):
     def analyze_conditions(self):
         bag=self.bag.currentData()
         mat=self.mat.currentData()
+        selected_model = self.current_model
         if not bag:
             QMessageBox.information(self,"침낭 선택","장비 관리에서 침낭을 등록하거나 선택해 주세요.")
             return
@@ -1207,51 +1361,102 @@ class ColdSimulator(QWidget):
         if self.precip.currentText()!="없음": cautions.append("강수·적설로 인한 젖음 위험")
         if self.vent.currentText()=="환기 불량": cautions.append("환기 불량은 결로·습기 축적 가능")
 
+        swp_assessment = None
+        if selected_model == "swp_v1":
+            swp_assessment = swp_v1_engine.evaluate_swp_v1(
+                ambient_min_c=t,
+                comfort_c=comfort,
+                limit_c=limit,
+                extreme_c=extreme,
+                pad_r_value=r_mat,
+                wind_m_s=self.wind.value(),
+                gust_m_s=self.gust.value(),
+                humidity_pct=self.humidity.value(),
+                precipitation=self.precip.currentText(),
+                ground=self.ground.currentText(),
+                shelter=self.shelter.currentText(),
+                ventilation=self.vent.currentText(),
+                sensitivity_index=self.sensitivity.currentIndex(),
+            )
+            verdict = swp_assessment.verdict
+            explanation = swp_assessment.summary + "\\n\\n" + explanation
+            cautions = list(swp_assessment.warnings)
+
         mat_text=(f"{mat.get('name')} / R-value {r_mat:g}" if mat and r_mat is not None
                   else (f"{mat.get('name')} / R-value 미입력" if mat else "미선택"))
         if d_r is None:
             r_explain="매트 R-value가 없어 매트 단열 부족도 D_R은 지수에서 0으로 처리했으며, 결과 신뢰도가 낮습니다."
         else:
             r_explain=f"매트 단열 부족도 D_R = max(0, (4.0 - {r_mat:g}) / 4.0) = {d_r:.3f} (R_ref=4.0 가정)"
-        details=(
-            "앱 자체 참고 지수는 침낭 온도 여유, 매트 단열, 체형 보정, 추위 민감도를 함께 살펴봅니다.\n"
-            f"체표면적 추정치: {area:.2f} m²  ·  체중 대비 표면적 지표: {b:.4f}\n"
-            f"침낭 온도 여유: {d_t:.1f}°C  ·  매트 R-value: {r_mat:g}" if r_mat is not None else
-            "앱 자체 참고 지수는 침낭 온도 여유, 매트 단열, 체형 보정, 추위 민감도를 함께 살펴봅니다.\n"
-            f"체표면적 추정치: {area:.2f} m²  ·  체중 대비 표면적 지표: {b:.4f}\n"
-            f"침낭 온도 여유: {d_t:.1f}°C  ·  매트 R-value 미입력"
-        )
+        if selected_model == "swp_v1" and swp_assessment is not None:
+            pad_detail = (
+                f"매트 R-value: {swp_assessment.pad_r_value:g} / {swp_assessment.pad_status}"
+                if swp_assessment.pad_r_value is not None
+                else "매트 R-value: 미입력 / 단열 상태 미평가"
+            )
+            downgrade_detail = (
+                f"매트 제한조건 적용: 기본 판정 {swp_assessment.base_verdict} → 최종 판정 {swp_assessment.verdict}"
+                if swp_assessment.pad_downgraded
+                else f"매트 제한조건 적용: 판정 하향 없음 (기본 판정 {swp_assessment.base_verdict})"
+            )
+            details = (
+                f"Comfort 여유: {swp_assessment.comfort_margin_c:+.1f} °C\\n"
+                f"{pad_detail}\\n"
+                f"{downgrade_detail}\\n"
+                "바람·강수·습기·환기·개인 민감도는 현재 수치 페널티로 환산하지 않고 경고로 표시합니다.\\n"
+                + swp_assessment.beta_note
+            )
+        else:
+            details = (
+                "기존 모델의 최종 판정은 예상 최저기온과 침낭 Comfort·Limit·Extreme 등급을 비교해 결정합니다.\\n"
+                f"침낭 Comfort 여유: {comfort_margin:+.1f} °C\\n"
+                f"매트: {mat_text}\\n"
+                "매트 R-value와 신체 조건은 화면의 참고 정보이며, 기존 모델의 최종 등급을 직접 변경하지 않습니다. 환경 조건은 별도 주의 문구로 표시합니다."
+            )
         if cautions:
             explanation += "\n\n환경 주의: " + ", ".join(cautions) + "."
-        coefficients, calibration_note = self.personal_calibration()
-        personal_text = "개인 보정 결과: 아직 표시할 수 없습니다. " + calibration_note
-        if coefficients is not None:
-            features = self.current_model_features(bag, mat)
-            predicted = coefficients[0] + sum(coefficients[i+1] * features[i] for i in range(4))
-            predicted = max(0.0, min(4.0, predicted))
+        if selected_model == "swp_v1":
             personal_text = (
-                f"개인 보정 추정 체감 추위: {predicted:.2f} / 4\n"
-                f"기본 침낭 등급 판정: {verdict}\n"
-                f"보정식 계수(절편, D_T, D_R, B_n, S): "
-                + ", ".join(f"{c:.3f}" for c in coefficients)
-                + "\n" + calibration_note
+                "SWP v1 전용 개인 보정은 아직 적용하지 않습니다. "
+                "베타 모델의 체감 기록을 기존 모델 학습 데이터와 분리해 저장하며, "
+                "SWP 전용 데이터가 충분히 쌓인 뒤 별도로 검토할 예정입니다."
             )
+        else:
+            coefficients, calibration_note = self.personal_calibration()
+            personal_text = "개인 보정 결과: 아직 표시할 수 없습니다. " + calibration_note
+            if coefficients is not None:
+                features = self.current_model_features(bag, mat)
+                predicted = coefficients[0] + sum(coefficients[i+1] * features[i] for i in range(4))
+                predicted = max(0.0, min(4.0, predicted))
+                personal_text = (
+                    f"개인 보정 추정 체감 추위: {predicted:.2f} / 4\\n"
+                    f"기본 침낭 등급 판정: {verdict}\\n"
+                    f"보정식 계수(절편, D_T, D_R, B_n, S): "
+                    + ", ".join(f"{c:.3f}" for c in coefficients)
+                    + "\\n" + calibration_note
+                )
         personal_title = QLabel("개인 기록 기반 보정")
         personal_title.setObjectName("panelTitle")
         personal_label = QLabel(personal_text)
         personal_label.setWordWrap(True)
         personal_label.setObjectName("moduleDesc")
 
-        warning=(
-            "중요: 이 지수는 사용자가 제공한 방정식 구조를 반영한 초기·실험용 모델이며, "
-            "검증된 체온 예측식이나 의학적 안전 판정이 아닙니다. 가중치와 기준 R_ref=4.0은 "
-            "현장 데이터로 보정되지 않은 임시값입니다. 매트 R-value는 침낭 온도 등급에 단순 가감하지 않고 "
-            "별도 단열 변수로 취급합니다. 키·몸무게만으로 체지방·근육량·혈액순환·대사량을 알 수 없습니다. "
-            "Limit는 주의 기준, Extreme은 건강상 위험 경고이며 사용 권장 온도가 아닙니다. 판정은 베이스레이어 등 방한 의류를 갖춰 입었다는 가정이며, 옷을 덜 입거나 젖은 경우에는 보온 성능이 크게 달라집니다."
-        )
+        if selected_model == "swp_v1" and swp_assessment is not None:
+            warning = (
+                "SWP v1은 베타 단계의 참고용 규칙 모델입니다. 제품 표기 R-value가 4.0 미만이면 "
+                "임시 참고선에 따라 한 단계 보수적으로 조정하며, R-value를 ℃로 환산하지 않습니다. "
+                "해당 참고선은 보편적인 안전 기준으로 검증되지 않았습니다. 바람·강수·습기·환기·개인 민감도는 "
+                "현재 수치화하지 않고 경고로 표시합니다. 실제 체온이나 저체온 위험을 예측하지 않습니다."
+            )
+        else:
+            warning = (
+                "기존 모델은 침낭 온도 등급과 예상 최저기온을 비교하는 참고 판정입니다. "
+                "매트 R-value, 신체 조건, 개인 민감도는 최종 등급을 직접 변경하지 않습니다. "
+                "실제 체온이나 저체온 위험을 예측하지 않으며, 방한 의류와 장비를 건조한 상태로 정상 사용한다는 전제의 참고값입니다."
+            )
 
         dlg = QDialog(self)
-        dlg.setWindowTitle("혹한기 분석 결과")
+        dlg.setWindowTitle("혹한기 분석 결과 · SWP v1 BETA" if selected_model == "swp_v1" else "혹한기 분석 결과 · 기존 모델")
         dlg.setMinimumSize(760, 650)
         dlg.resize(820, 760)
         dlg.setStyleSheet("""
@@ -1283,7 +1488,7 @@ class ColdSimulator(QWidget):
         hl = QVBoxLayout(hero)
         hl.setContentsMargins(20, 18, 20, 18)
         hl.setSpacing(9)
-        tag = QLabel("LAID-BACK CHECKER  /  COLD SIMULATOR")
+        tag = QLabel("LAID-BACK CHECKER  /  COLD SIMULATOR  /  SWP v1 · BETA" if selected_model == "swp_v1" else "LAID-BACK CHECKER  /  COLD SIMULATOR  /  LEGACY MODEL")
         tag.setObjectName("resultEyebrow")
         v = QLabel(verdict)
         v.setObjectName("resultTitle")
@@ -1294,6 +1499,32 @@ class ColdSimulator(QWidget):
         hl.addWidget(v)
         hl.addWidget(msg)
         body.addWidget(hero)
+
+        model_card = QFrame()
+        model_card.setObjectName("resultCard")
+        model_layout = QVBoxLayout(model_card)
+        model_layout.setContentsMargins(18, 12, 18, 12)
+        model_layout.setSpacing(5)
+        model_heading = QLabel(
+            "적용 모델 · SWP v1 BETA" if selected_model == "swp_v1" else "적용 모델 · 기존 모델 (기본)"
+        )
+        model_heading.setObjectName("sectionTitle")
+        model_explanation = QLabel(
+            (
+                "침낭 등급으로 기본 판정을 한 뒤 매트 R-value를 독립 제한조건으로 확인합니다. "
+                "R-value가 임시 참고선보다 낮으면 한 단계 보수적으로 조정합니다. 키·체중은 아직 수치 보정에 사용하지 않고, 환경·민감도는 경고로 표시합니다."
+            )
+            if selected_model == "swp_v1"
+            else (
+                "침낭 Comfort·Limit·Extreme과 예상 최저기온을 비교하는 기존 판정 방식입니다. "
+                "매트·신체 정보는 최종 등급을 직접 바꾸지 않으며, 환경 주의사항은 별도로 안내합니다."
+            )
+        )
+        model_explanation.setObjectName("resultBody")
+        model_explanation.setWordWrap(True)
+        model_layout.addWidget(model_heading)
+        model_layout.addWidget(model_explanation)
+        body.addWidget(model_card)
 
         metrics = QFrame()
         metrics.setObjectName("resultCard")
@@ -1346,7 +1577,7 @@ class ColdSimulator(QWidget):
 
         details_card = QFrame(); details_card.setObjectName("resultCard")
         dl = QVBoxLayout(details_card); dl.setContentsMargins(18, 13, 18, 13); dl.setSpacing(7)
-        dt = QLabel("앱 자체 참고 지수"); dt.setObjectName("sectionTitle")
+        dt = QLabel("SWP v1 베타 평가 내역" if selected_model == "swp_v1" else "기존 모델 판정 기준"); dt.setObjectName("sectionTitle")
         dv = QLabel(details); dv.setObjectName("finePrint"); dv.setWordWrap(True)
         dl.addWidget(dt); dl.addWidget(dv)
         body.addWidget(details_card)
@@ -1371,7 +1602,7 @@ class ColdSimulator(QWidget):
         save.setObjectName("primaryButton")
         def save_and_close():
             before = len(self.records)
-            self.save_record(bag, mat, verdict)
+            self.save_record(bag, mat, verdict, selected_model)
             if len(self.records) > before:
                 dlg.accept()
         save.clicked.connect(save_and_close)
@@ -1409,7 +1640,7 @@ class ColdSimulator(QWidget):
         bn=b/bref-1.0
         return [dt,dr,bn,float(self.sensitivity.currentIndex())]
 
-    def save_record(self,bag,mat,verdict):
+    def save_record(self,bag,mat,verdict,model_id="legacy"):
         rating,ok=QInputDialog.getInt(
             self,"실제 캠핑 후 체감 기록",
             "실제 야외 취침 후 추위를 얼마나 느꼈나요?\\n0=전혀 춥지 않음, 1=약간, 2=보통, 3=많이 추움, 4=매우 추움",
@@ -1433,9 +1664,15 @@ class ColdSimulator(QWidget):
              "mat":mat.get("name") if mat else None,"mat_spec":mat.get("spec","") if mat else "",
              "mat_r_value":mat.get("r_value") if mat else None,
              "verdict":verdict,
+             "prediction_model":model_id,
+             "prediction_model_label":"SWP v1 BETA" if model_id=="swp_v1" else "기존 모델",
              "features":self.current_model_features(bag,mat),
              "observed_cold_rating":rating,
-             "model_note":"Laid-back Cold Index 초기 실험 모델; 임시 가중치 및 R_ref=4.0 가정"}
+             "model_note":(
+                 "SWP v1 베타 평가 기록. SWP 전용 보정 전까지 기존 모델 개인 보정 학습에서 제외."
+                 if model_id=="swp_v1" else
+                 "기존 모델의 실제 체감 기록."
+             )}
         if not isinstance(data,dict):
             data={}
         if not isinstance(data.get("cold_records"),list):
@@ -1458,7 +1695,10 @@ class ColdSimulator(QWidget):
         for r in self.records:
             features=r.get("features")
             target=r.get("observed_cold_rating")
-            if isinstance(features,list) and len(features)==4 and isinstance(target,(int,float)):
+            # Historical records without a model field belong to the legacy evaluator.
+            # SWP beta records are deliberately isolated until an SWP-specific calibrator exists.
+            record_model = r.get("prediction_model", "legacy")
+            if record_model == "legacy" and isinstance(features,list) and len(features)==4 and isinstance(target,(int,float)):
                 rows.append(([1.0]+[float(x) for x in features],float(target)))
         if len(rows)<8:
             return None, f"실제 캠핑 후 체감 기록이 {len(rows)}개입니다. 개인 가중치 보정은 최소 8개부터 표시합니다."
@@ -1502,12 +1742,13 @@ class ColdSimulator(QWidget):
         note=QLabel("실제 체감 추위 기록을 선택해 삭제할 수 있습니다. 삭제한 기록은 개인 보정 계산에서 제외됩니다.")
         note.setWordWrap(True); note.setObjectName("mutedLabel"); lay.addWidget(note)
 
-        table=QTableWidget(0, 4)
-        table.setHorizontalHeaderLabels(["선택", "날짜", "장소/메모", "체감 추위"])
+        table=QTableWidget(0, 5)
+        table.setHorizontalHeaderLabels(["선택", "날짜", "장소/메모", "체감 추위", "예측 모델"])
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         lay.addWidget(table, 1)
@@ -1534,6 +1775,8 @@ class ColdSimulator(QWidget):
                 table.setItem(row,2,QTableWidgetItem(str(record.get("bag") or "개인 기록")))
                 rating=record.get("observed_cold_rating","미기록")
                 table.setItem(row,3,QTableWidgetItem(f"{rating} / 4"))
+                model_label = record.get("prediction_model_label") or ("SWP v1 BETA" if record.get("prediction_model") == "swp_v1" else "기존 모델")
+                table.setItem(row,4,QTableWidgetItem(str(model_label)))
             status.setText(f"저장된 개인 보정 기록 {len(self.records)}개")
             _, note_text=self.personal_calibration()
             calibration.setText("개인 보정 상태: " + note_text)
@@ -2813,7 +3056,9 @@ class CampingGuide(QWidget):
 class SettingsPage(QWidget):
     def __init__(self, save_path, parent=None):
         super().__init__(parent)
-        self.save_path=Path(save_path)
+        self.save_path = Path(save_path)
+        self.preferences_path = self.save_path.parent / "app_preferences.json"
+        self.backup_target = self._load_backup_target()
         outer=QVBoxLayout(self); outer.setContentsMargins(26,28,28,24); outer.setSpacing(14)
         eyebrow=QLabel("LAID-BACK CHECKER  /  SETTINGS"); eyebrow.setObjectName("eyebrow")
         title=QLabel("SETTINGS"); title.setObjectName("moduleTitle")
@@ -2835,16 +3080,25 @@ class SettingsPage(QWidget):
         note.setObjectName("mutedLabel")
         lay.addWidget(note)
         row = QHBoxLayout()
+        row.setSpacing(8)
         backup = QPushButton("데이터 백업")
         restore = QPushButton("백업 복원")
+        choose_path = QPushButton("경로 지정")
         backup.setObjectName("primaryButton")
         backup.clicked.connect(self.backup)
         restore.clicked.connect(self.restore)
+        choose_path.clicked.connect(self.choose_backup_path)
         row.addWidget(backup)
         row.addWidget(restore)
+        row.addWidget(choose_path)
         row.addStretch(1)
         lay.addLayout(row)
-        self.path_label = QLabel(f"저장 위치  ·  {self.save_path}")
+        self.backup_path_label = QLabel()
+        self.backup_path_label.setWordWrap(True)
+        self.backup_path_label.setObjectName("mutedLabel")
+        self._refresh_backup_path_label()
+        lay.addWidget(self.backup_path_label)
+        self.path_label = QLabel(f"앱 데이터 위치  ·  {self.save_path}")
         self.path_label.setWordWrap(True)
         self.path_label.setObjectName("mutedLabel")
         lay.addWidget(self.path_label)
@@ -2923,20 +3177,92 @@ class SettingsPage(QWidget):
             "현재 화면에 남아 있는 값까지 초기화하려면 프로그램을 완전히 종료한 뒤 다시 실행하세요."
         )
 
+    def _load_backup_target(self):
+        try:
+            if self.preferences_path.exists():
+                prefs = json.loads(self.preferences_path.read_text(encoding="utf-8"))
+                value = prefs.get("backup_target") if isinstance(prefs, dict) else None
+                if value:
+                    return Path(value).expanduser()
+        except Exception:
+            pass
+        return None
+
+    def _save_backup_target(self):
+        self.preferences_path.parent.mkdir(parents=True, exist_ok=True)
+        current = {}
+        if self.preferences_path.exists():
+            try:
+                loaded = json.loads(self.preferences_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    current = loaded
+            except Exception:
+                current = {}
+        current["backup_target"] = str(self.backup_target) if self.backup_target else ""
+        temp = self.preferences_path.with_suffix(".tmp")
+        temp.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
+        temp.replace(self.preferences_path)
+
+    def _refresh_backup_path_label(self):
+        if self.backup_target:
+            self.backup_path_label.setText(f"지정된 백업 파일  ·  {self.backup_target}")
+            self.backup_path_label.setToolTip(str(self.backup_target))
+        else:
+            self.backup_path_label.setText("백업 경로가 지정되지 않았습니다. 경로 지정 후에는 같은 파일로 백업됩니다.")
+            self.backup_path_label.setToolTip("")
+
+    def choose_backup_path(self):
+        initial = str(self.backup_target) if self.backup_target else str(
+            self.save_path.parent / "my_save_backup.json"
+        )
+        target, _ = QFileDialog.getSaveFileName(
+            self, "백업 파일 저장 위치 지정", initial, "JSON 파일 (*.json)"
+        )
+        if not target:
+            return
+        chosen = Path(target).expanduser().resolve()
+        if chosen == self.save_path.resolve():
+            QMessageBox.warning(self, "경로 확인", "현재 사용 중인 원본 데이터 파일과 다른 경로를 선택해 주세요.")
+            return
+        if chosen.suffix.lower() != ".json":
+            chosen = chosen.with_suffix(".json")
+        try:
+            self.backup_target = chosen
+            self._save_backup_target()
+            self._refresh_backup_path_label()
+            QMessageBox.information(self, "백업 경로 지정", f"백업 파일 경로를 저장했습니다.\n\n{chosen}")
+        except Exception as e:
+            QMessageBox.critical(self, "경로 저장 실패", str(e))
+
     def backup(self):
         if not self.save_path.exists():
             QMessageBox.information(self,"백업할 데이터 없음","아직 저장된 개인 데이터가 없습니다."); return
-        target,_=QFileDialog.getSaveFileName(self,"개인 데이터 백업","my_save_backup.json","JSON 파일 (*.json)")
-        if not target: return
+        if self.backup_target is None:
+            self.choose_backup_path()
+            if self.backup_target is None:
+                return
+        target = self.backup_target
         try:
-            if Path(target).resolve() == self.save_path.resolve():
+            if target.resolve() == self.save_path.resolve():
                 raise ValueError("현재 사용 중인 데이터 파일과 다른 위치에 백업해 주세요.")
-            shutil.copy2(self.save_path,target)
-            QMessageBox.information(self,"백업 완료","개인 데이터 백업 파일을 저장했습니다.")
-        except Exception as e: QMessageBox.critical(self,"백업 실패",str(e))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                answer = QMessageBox.question(
+                    self, "백업 파일 덮어쓰기",
+                    f"이미 백업 파일이 있습니다. 덮어쓸까요?\n\n{target}",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+            shutil.copy2(self.save_path, target)
+            QMessageBox.information(self, "백업 완료", f"개인 데이터 백업을 저장했습니다.\n\n{target}")
+        except Exception as e:
+            QMessageBox.critical(self,"백업 실패",str(e))
 
     def restore(self):
-        source,_=QFileDialog.getOpenFileName(self,"백업 파일 선택","","JSON 파일 (*.json)")
+        initial = str(self.backup_target) if self.backup_target else ""
+        source,_=QFileDialog.getOpenFileName(self,"백업 파일 선택",initial,"JSON 파일 (*.json)")
         if not source: return
         try:
             data=json.loads(Path(source).read_text(encoding="utf-8"))
@@ -2976,25 +3302,55 @@ class MainWindow(QMainWindow):
         self.sidebar.setObjectName("sidebar")
         self.sidebar.setFixedWidth(76)
         side_layout = QVBoxLayout(self.sidebar)
-        side_layout.setContentsMargins(10, 20, 10, 18)
-        side_layout.setSpacing(10)
+        side_layout.setContentsMargins(9, 18, 9, 15)
+        side_layout.setSpacing(0)
 
         logo = QPushButton("△")
         logo.setObjectName("sideLogoButton")
         logo.setCursor(Qt.CursorShape.PointingHandCursor)
         logo.setToolTip("홈으로 이동")
-        logo.setFixedHeight(50)
+        logo.setFixedHeight(54)
         logo.clicked.connect(lambda: self.change_page(0))
         side_layout.addWidget(logo)
-        side_layout.addSpacing(12)
+        side_layout.addSpacing(16)
 
         self.nav_buttons = []
-        for icon, label, page_index in NAV_ITEMS:
-            btn = NavButton(icon, label, page_index, self.change_page)
-            btn.setProperty("active", False)
-            self.nav_buttons.append(btn)
-            side_layout.addWidget(btn)
+        for group_index, group in enumerate(NAV_GROUPS):
+            group_widget = QWidget()
+            group_widget.setObjectName("navGroup")
+            group_layout = QVBoxLayout(group_widget)
+            group_layout.setContentsMargins(0, 0, 0, 0)
+            group_layout.setSpacing(5)
+            for icon_file, label, page_index in group:
+                btn = NavButton(icon_file, label, page_index, self.change_page)
+                btn.setProperty("active", False)
+                self.nav_buttons.append(btn)
+                group_layout.addWidget(btn)
+            side_layout.addWidget(group_widget)
+            if group_index == 0:
+                side_layout.addSpacing(14)
+                separator = QFrame()
+                separator.setObjectName("sideSeparator")
+                separator.setFixedHeight(1)
+                side_layout.addWidget(separator)
+                side_layout.addSpacing(14)
+
         side_layout.addStretch(1)
+        separator = QFrame()
+        separator.setObjectName("sideSeparator")
+        separator.setFixedHeight(1)
+        side_layout.addWidget(separator)
+        side_layout.addSpacing(9)
+
+        settings_icon, settings_label, settings_index = SETTINGS_NAV
+        self.settings_button = NavButton(
+            settings_icon, settings_label, settings_index, self.change_page, compact=True
+        )
+        self.settings_button.setProperty("active", False)
+        self.nav_buttons.append(self.settings_button)
+        side_layout.addWidget(self.settings_button)
+        side_layout.addSpacing(10)
+
         version = QLabel("v0.1.2")
         version.setObjectName("sideVersion")
         version.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -3041,7 +3397,7 @@ class MainWindow(QMainWindow):
             if event.type() == event.Type.Enter:
                 for btn in self.nav_buttons:
                     btn.set_expanded(True)
-                self.animate_sidebar(286)
+                self.animate_sidebar(320)
             elif event.type() == event.Type.Leave:
                 self.animate_sidebar(76)
                 for btn in self.nav_buttons:
@@ -3107,20 +3463,6 @@ class MainWindow(QMainWindow):
         sub.setObjectName("heroSub")
         hero.addWidget(sub)
 
-        actions = QHBoxLayout()
-        actions.setSpacing(8)
-        for label, index, primary in (
-            ("장비 관리", 2, True),
-            ("혹한기 분석", 3, False),
-            ("날씨 확인", 1, False),
-        ):
-            action = QPushButton(label)
-            action.setObjectName("primaryButton" if primary else "secondaryButton")
-            action.clicked.connect(lambda checked=False, page=index: self.change_page(page))
-            actions.addWidget(action)
-        actions.addStretch(1)
-        hero.addSpacing(10)
-        hero.addLayout(actions)
         layout.addLayout(hero)
         layout.addStretch(3)
 
@@ -3162,7 +3504,7 @@ class MainWindow(QMainWindow):
         return """
         QWidget {
             color: #e8e9e1;
-            font-family: 'Malgun Gothic', 'Segoe UI';
+            font-family: 'Malgun Gothic';
             font-size: 13px;
             background: transparent;
         }
@@ -3187,14 +3529,27 @@ class MainWindow(QMainWindow):
             background: #222a22;
         }
         QPushButton#navButton {
-            color: #aeb6a7;
+            color: #c5cbbb;
             background: transparent;
             border: 0;
-            border-radius: 9px;
+            border-radius: 10px;
             text-align: left;
-            padding: 0 16px;
-            font-size: 17px;
+            padding: 0 18px;
+            font-family: 'Malgun Gothic';
+            font-size: 16px;
             font-weight: 500;
+            qproperty-iconSize: 22px 22px;
+        }
+        QPushButton#navButton[expanded="false"] {
+            text-align: center;
+            padding: 0;
+        }
+        QPushButton#navButton[compact="true"] {
+            font-size: 14px;
+            padding: 0 16px;
+        }
+        QPushButton#navButton[expanded="false"][compact="true"] {
+            padding: 0;
         }
         QPushButton#navButton:hover {
             background: #222a22;
@@ -3205,10 +3560,15 @@ class MainWindow(QMainWindow):
             color: #e4ead7;
             border-left: 3px solid #87986a;
         }
+        QFrame#sideSeparator {
+            background: #293129;
+            border: 0;
+            max-height: 1px;
+        }
         QLabel#sideVersion { color: #697164; font-size: 10px; }
         QLabel#brand {
             color: #e8e7df;
-            font-family: 'Segoe UI', 'Malgun Gothic';
+            font-family: 'Malgun Gothic';
             font-size: 25px;
             font-weight: 600;
         }
@@ -3230,7 +3590,7 @@ class MainWindow(QMainWindow):
         QFrame#separator { color: #343b32; }
         QLabel#moduleHint { color: #81897b; font-size: 12px; }
         QLabel#guideTerm { color: #e8e9e1; font-size: 16px; font-weight: 600; }
-        QLabel#guideDescription { color: #aeb6a7; font-size: 13px; line-height: 1.4; }
+        QLabel#guideDescription { color: #aeb6a7; font-size: 13px; }
         QFrame#guideCard {
             background: #1e251f;
             border: 1px solid #303a30;
