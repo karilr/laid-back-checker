@@ -8,8 +8,17 @@ Windows desktop toolkit for camping and backpacking.
 - Personal calibration records: checkbox-based selective deletion and full deletion, with recalculation after changes.
 - Cold Simulator: conservative sleeping-system reference check (not a safety guarantee).
 - Condensation Checker: dew-point-based condensation risk reference.
-- Camp Restriction Map: offline South Korea map using 2025 Q2 SGIS administrative boundaries (252 sigungu features). All regions remain gray until legally verified camping-ban data is added.
+- Camp Restriction Map: lightweight offline raster map based on 2025 Q2 SGIS administrative boundaries, with locally saved personal annotations. It does not automatically identify legal camping-ban areas.
 - Settings: JSON data backup and restore; full local-data deletion also removes map annotations and saved gear sets.
+
+
+## Design and efficiency
+- Visual priority: readable, clear, minimal, and consistent across modules.
+- Details that are not needed every time are progressively disclosed instead of being shown all at once.
+- Pages are created when first opened to reduce startup time and idle memory.
+- The map is pre-rendered into compact offline assets; its editable overlay is rendered separately with fixed opacity.
+- Stroke samples are distance-filtered and only the changed canvas region is refreshed.
+- Packed-weight changes update the total without rebuilding the entire gear list.
 
 ## Local data and privacy
 The app stores personal data in the operating system's application-data directory as `my_save.json`. It is not uploaded by the app. Weather requests send the selected place's latitude/longitude and forecast parameters to Open-Meteo. No account or API key is required for the free non-commercial service; follow Open-Meteo attribution and terms when distributing.
@@ -18,7 +27,7 @@ The app stores personal data in the operating system's application-data director
 Push the project to the `main` branch or manually run **Build Windows EXE** from the Actions tab. Download the artifact named `Laid-back-Checker-Windows-v0.1.2` after the workflow succeeds.
 
 ## Limitations
-The cold and condensation modules use simplified reference heuristics, not validated physiological or fabric-condensation models. Forecast model availability and coverage may vary. The restriction map uses SGIS administrative boundaries simplified by 100 m for display. Red is reserved for legally prohibited camping areas whose exact official spatial boundaries are verified (including applicable natural-park, water-source protection, public arboretum/garden, urban-park, and public-parking layers). The current package does not yet contain those verified prohibition polygons, so all regions remain gray. Excludes fire/cooking-only restrictions and trail/access closures.
+The cold and condensation modules use simplified reference heuristics, not validated physiological or fabric-condensation models. Forecast model availability and coverage may vary. The restriction map is an offline reference image derived from SGIS 2025 Q2 administrative boundaries. Red annotations are user-created personal notes, not official legal determinations. The app does not yet include verified legal camping-ban polygons. Fire/cooking-only restrictions and trail/access closures are not automatically classified.
 
 
 ## 통합 작업 메모
@@ -42,6 +51,8 @@ The cold and condensation modules use simplified reference heuristics, not valid
 
 ## v0.1.2 notes
 - Packing volume is a geometric estimate: cylinder uses length and diameter; rectangular mode uses length × width × height. Real packed shapes and compression may differ.
-- Map annotations use a semi-transparent red overlay so administrative boundaries remain visible.
+- Map background and land mask are pre-rendered as compact PNG assets; user annotations are a separate layer with constant opacity, so overlapping strokes do not become darker.
+- Heavier modules are created on first use rather than at application startup.
+- The map no longer decodes and rebuilds 252 vector boundary geometries at runtime.
 - Personal calibration records can be selected and deleted independently of other saved data.
 - The cold-simulator calculation engine is intentionally unchanged pending separate research.

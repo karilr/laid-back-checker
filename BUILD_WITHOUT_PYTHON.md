@@ -1,25 +1,31 @@
-# Python 설치 없이 Windows EXE 만들기
+# Python 설치 없이 Windows EXE 사용하기
 
-이 프로젝트에는 GitHub Actions 자동 빌드 설정이 포함되어 있습니다.
-GitHub의 Windows 빌드 서버가 Python과 필요한 패키지를 설치하고 EXE를 만듭니다.
+이 프로젝트는 GitHub Actions의 Windows 빌드 서버에서 EXE를 만듭니다.
 사용자 PC에는 Python을 설치할 필요가 없습니다.
 
-## 한 번만 해야 하는 설정
-1. https://github.com 에 로그인하거나 무료 계정을 만듭니다.
-2. 새 Repository를 만듭니다. 예: laid-back-checker
-3. 이 ZIP의 `laid_back_checker` 폴더 안 파일과 `.github` 폴더를 저장소에 업로드합니다.
-   - GitHub 웹에서 `Add file` → `Upload files`를 사용하면 됩니다.
-   - `.github/workflows/build-windows.yml` 경로가 그대로 유지되어야 합니다.
-4. 업로드가 끝나면 저장소의 `Actions` 탭을 엽니다.
-5. `Build Windows EXE` 작업을 선택하고 `Run workflow`를 누릅니다.
-6. 작업이 초록색 체크로 끝나면 실행 기록 아래 `Artifacts`에서
-   `Laid-back-Checker-Windows-v0.1.2`을 다운로드합니다.
-7. ZIP을 풀고 `Laid-back Checker.exe`를 실행합니다.
+## 기존 저장소에 업데이트하기
+
+1. 기존 `laid-back-checker` 저장소를 엽니다.
+2. `Code` → `Add file` → `Upload files`를 선택합니다.
+3. 이 ZIP의 프로젝트 파일을 압축 해제한 뒤, 파일과 폴더를 저장소 루트에 업로드합니다.
+4. 기존 파일과 같은 경로에는 새 파일을 덮어씁니다.
+5. `Commit changes`를 누릅니다.
+
+`main` 브랜치에 반영되면 Windows EXE 빌드가 자동으로 시작됩니다.
+수동 실행은 `Actions` → `Build Windows EXE` → `Run workflow`에서도 가능합니다.
+
+## EXE 다운로드
+
+1. 저장소의 `Actions` 탭을 엽니다.
+2. 가장 최근 `Build Windows EXE` 실행을 선택합니다.
+3. 작업이 초록색 체크로 끝났는지 확인합니다.
+4. 실행 기록 아래 `Artifacts`에서 `Laid-back-Checker-Windows-v0.1.2`를 다운로드합니다.
+5. ZIP 압축을 풀고 `Laid-back Checker.exe`를 실행합니다.
 
 ## 참고
-- 이 방식은 GitHub 계정과 저장소 업로드가 필요합니다.
-- GitHub Actions의 사용량/제한은 계정 종류와 현재 정책에 따릅니다.
-- EXE는 Windows용으로 빌드됩니다. macOS/Linux용이 아닙니다.
-- 현재 결과물은 홈 화면과 메뉴 골격만 구현한 초기 버전입니다.
-  다섯 기능의 실제 동작은 아직 추가되지 않았습니다.
-- 개인 장비 데이터 저장, 날씨 API, 지도 데이터는 아직 연결되지 않았습니다.
+
+- EXE는 Windows용입니다.
+- Windows SmartScreen 경고가 나타날 수 있습니다. 현재 배포본은 코드 서명 인증서로 서명되지 않았습니다.
+- 지도 배경은 압축된 오프라인 PNG를 사용하고, 개인 표시는 별도 로컬 파일에 저장합니다.
+- 앱은 처음 여는 기능 화면만 생성하므로 시작 시 불필요한 화면과 지도 데이터를 미리 적재하지 않습니다.
+- 혹한기 계산 엔진은 별도 연구가 끝날 때까지 기존 판정을 유지합니다.

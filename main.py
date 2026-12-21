@@ -1,34 +1,33 @@
-"""Laid-back Checker v0.1.2 — desktop app shell."""
+"""Laid-back Checker v0.1.2 — lightweight, offline-first camping toolkit."""
 import sys
 import json
 import re
 import math
-import base64
-import zlib
-import urllib
-import urllib.parse
 import shutil
 from pathlib import Path
 from datetime import datetime
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, Property, QStandardPaths, Signal
-from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPolygonF, QFont, QDesktopServices, QPainterPath, QPen, QIcon, QPixmap, QImage
+from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPolygonF, QFont, QDesktopServices, QIcon, QPixmap, QImage, QPen
 from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton,
-    QVBoxLayout, QHBoxLayout, QStackedWidget, QSizePolicy, QGraphicsOpacityEffect,
+    QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QToolButton,
+    QVBoxLayout, QHBoxLayout, QGridLayout, QStackedWidget, QSizePolicy,
     QDialog, QLineEdit, QComboBox, QDoubleSpinBox, QTextEdit, QFormLayout,
-    QCheckBox, QMessageBox, QFileDialog, QScrollArea, QSplitter, QTableWidget, QTableWidgetItem, QHeaderView, QDialogButtonBox, QInputDialog, QDateEdit
+    QCheckBox, QMessageBox, QFileDialog, QScrollArea, QSplitter, QTableWidget,
+    QTableWidgetItem, QHeaderView, QDialogButtonBox, QInputDialog, QDateEdit
 )
 from PySide6.QtCore import QPointF, QUrl, QDate, QRectF
-from korea_map_data import DATA_B64 as KOREA_MAP_DATA_B64
 
 APP_NAME = "Laid-back Checker"
 VERSION = "v0.1.2"
-APP_ICON_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAYAAABccqhmAAAHs0lEQVR4nO3cy5EcRxJFUYBGHYANhCO1oATUghQVXDRhQAP9yaqKzHD3d86aY8xP1H3ZZjPz8dOXz18/AJF+230BwD4CAMEEAIIJAAQTAAgmABBMACCYAEAwAYBgAgDBBACCCQAEEwAIJgAQTAAgmABAMAGAYAIAwQQAggkABBMACCYAEEwAIJgAQDABgGACAMEEAIIJAAQTAAgmABBMACCYAEAwAYBgAhDgn3//uvQ/Rx+/774ArvHtx/znH38f/meZzxfAcD//mN/7cd/6z9ObL4BAL30N+KFn+vjpy+evuy+Cc6z8UR/504F+/AkAwQRgqNWf9P5EmEkAIJgADHTWWvsKmEcAIJgADHP2SvsKmEUAIJgADHLVOvsKmEMAIJgADHH1KvsKmEEAIJgADLBrjX0F9CcAEEwAmtu9wrv//TxGACCYADRWZX2rXAe3EwAIJgBNVVvdatfDMQIQzv/VVzYBaKjq2la9Ll4nAMG+rb+vgFwC0Ez1la1+fTwnAKF+Xn1fAZkEoJEu69rlOhGASK+tva+APALQRLdV7Xa9qQQgzHsr7ysgiwA00HVNu153EgEIcnTdfQXkEIDiuq9o9+ufTgBC3LrqvgIyCEBhU9Zzyn1MJAAB7l1zXwHzCUBR01Zz2v1MIQDDPbrivgJmE4CCpq7l1PvqTAAGW7XevgLmEoBipq/k9PvrRgCGWr3avgJmEoBCUtYx5T47EICBzlprXwHzCEARaauYdr9VCcAwZ6+0r4BZBKCA1DVMve9KBGCQq9bZV8AcArBZ+gqm3/9uAjDE1avsK2AGAdjI+j3xHPYRgAF2rbGvgP4EYBOr95znsYcANLd7hXf/+3mMAGxg7V7muVxPABqrsr5VroPbCcDFrNzbPJ9rCUBT1Va32vVwjABcyLod4zldRwAaqrq2Va+L1wnARazabTyvawhAM9VXtvr18ZwAXMCa3cdzO58ANNJlXbtcJwJwOiv2GM/vXALQRLdV7Xa9qQTgRNZrDc/xPALQQNc17XrdSQTgJFZrLc/zHAJQXPcV7X790wnACazVOTzX9QSgsCnrOeU+JhKAxazUuTzftQSgqGmrOe1+phCAhazTNTzndQSgoKlrOfW+OhOARazStTzvNQSgmOkrOf3+uhGABazRHp774wSgkJR1TLnPDgTgQVZoL8//MQJQRNoqpt1vVQLwAOtTg/dwPwEoIHUNU++7EgG4k9Wpxfu4jwBslr6C6fe/mwDcwdrU5L3cTgA2sn5PPId9BOBGVqY27+c2ArCJ1XvO89hDAG5gXXrwno4TgA2s3cs8l+sJwEFWpRfv6xgBuJiVe5vncy0BOMCa9OS9vU8ALmTdjvGcriMA77AivXl/bxOAi1i123he1xCAN1iPGbzH1wnABazZfTy38wnAK6zGLN7nywTgZFbsMZ7fuQTgBdZiJu/1VwJwIuu1hud4HgH4iZWYzft9TgBOYrXW8jzPIQA/sA4ZvOfvBOAE1uocnut6AvA/q5DF+34iAItZqXN5vmsJwAdrkMp7F4ClrNM1POd14gNgBbKlv//4AKxila7lea8RHYD0+vMk+RxEB2AVa7SH5/642AAkV59fpZ6H2ACsYoX28vwfExmA1NrztsRzERmAVaxPDd7D/eICkFh5jks7H3EBWMXq1OJ93CcqAGl15z5J5yQqAKtYm5q8l9vFBCCp6jwu5bzEBGAVK1Ob93ObiACk1Jy1Es5NRABWsS49eE/HjQ9AQsU5z/TzMz4Aq1iVXryvY0YHYHq9ucbkczQ6AKtYk568t/eNDcDkanO9qedpbABWsSK9eX9vGxmAqbVmr4nnamQAVrEeM3iPrxsXgImVpo5p52tcAFaxGrN4ny8bFYBpdaamSedsVABWsRYzea+/GhOASVWmvinnbUwAVrESs3m/z40IwJQa08uEczciAKtYhwze83ftAzChwvTV/fy1D8AqViGL9/2kdQC615cZOp/D1gFYxRpk8t4bB6BzdZmn63lsG4BVrEC29PffMgBda8tsHc9lywCskl5/niSfg3YB6FhZcnQ7n+0CsEpy9flV6nloFYBudSVTp3PaKgCrpNaetyWeizYB6FRV6HJe2wRglcTKc1za+WgRgC41hR91OLctArBKWt25T9I5KR+ADhWF11Q/v+UDsEpS1XlcynkpHYDq9YQjKp/j0gFYJaXmrJVwbsoGoHI14VZVz3PZAKySUHHOM/38lAxA1VrCIyqe65IBWGV6vbnG5HNULgAVKwmrVDvf5QKwyuRqc72p56lUAKrVEc5Q6ZyXCsAqU2vNXhPPVZkAVKoinK3KeS8TgFUmVpo6pp2vj5++fP66+yKq1BCutjso474AgOO2B8D6k2z3+d8eAGCfrQHYXT+oYOfvYFsA/PhhP38CQDABgGACAMEEAIIJAATbFoDd/xVIqGLnb2HrF4AIkG73b8CfABCsxP8a8MMH/8Ugsuxe/m/KfAFUeSBwtkpnvcwXwM98ETBNpR/+N2UDAJyvzJ8AwPUEAIIJAAQTAAgmABBMACCYAEAwAYBgAgDBBACCCQAEEwAIJgAQTAAgmABAMAGAYAIAwQQAggkABBMACCYAEEwAIJgAQDABgGACAMEEAIIJAAQTAAj2H1FmIe/fA8u5AAAAAElFTkSuQmCC"
+
+def resource_path(relative_path):
+    """Return an asset path that works both from source and PyInstaller one-file builds."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return base / relative_path
+
 
 def app_icon():
-    pixmap = QPixmap()
-    pixmap.loadFromData(base64.b64decode(APP_ICON_PNG_B64), "PNG")
-    return QIcon(pixmap)
+    return QIcon(str(resource_path("assets/app_icon.png")))
 
 NAV_ITEMS = [
     ("⌂", "홈"),
@@ -89,97 +88,317 @@ class NavButton(QPushButton):
 
 
 class GearDialog(QDialog):
+    """Compact, progressive-disclosure editor for gear metadata."""
+    PACK_KEYS = ("pack_shape", "pack_length_cm", "pack_width_cm", "pack_height_cm")
+    DETAIL_DEFS = {
+        "텐트": [("season", "사용 계절", ["3계절", "4계절"])],
+        "매트": [("r_value", "R-value", None)],
+        "침낭": [
+            ("comfort_c", "Comfort 온도", None),
+            ("limit_c", "Limit 온도", None),
+            ("extreme_c", "Extreme 온도", None),
+        ],
+        "배낭": [("capacity_l", "용량", None)],
+        "기타": [],
+    }
+
     def __init__(self, item=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("장비 정보")
-        self.setMinimumWidth(430)
-        self.item = item or {}
-        lay = QFormLayout(self)
+        self.setMinimumSize(460, 500)
+        self.resize(540, 650)
+        self.item = dict(item or {})
+        self.field_values = dict(self.item)
+        self.detail_fields = {}
+        self.pack_fields = {}
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(22, 20, 22, 18)
+        outer.setSpacing(12)
+
+        heading = QLabel("장비 정보")
+        heading.setObjectName("dialogTitle")
+        subtitle = QLabel("필요한 정보만 입력하고, 상세 항목은 필요할 때 펼쳐보세요.")
+        subtitle.setObjectName("mutedLabel")
+        subtitle.setWordWrap(True)
+        outer.addWidget(heading)
+        outer.addWidget(subtitle)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(2, 2, 8, 2)
+        content_layout.setSpacing(12)
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
+
+        basic = QFrame()
+        basic.setObjectName("dialogSection")
+        basic_layout = QVBoxLayout(basic)
+        basic_layout.setContentsMargins(14, 14, 14, 14)
+        basic_layout.setSpacing(9)
+
+        basic_title = QLabel("기본 정보")
+        basic_title.setObjectName("panelTitle")
+        basic_layout.addWidget(basic_title)
+
         self.name = QLineEdit(self.item.get("name", ""))
+        self.name.setPlaceholderText("예: Naturehike Cloud Up 2")
         self.category = QComboBox()
         self.category.addItems(["텐트", "매트", "침낭", "배낭", "기타"])
         if self.item.get("category"):
-            idx=self.category.findText(self.item["category"])
-            if idx>=0: self.category.setCurrentIndex(idx)
+            idx = self.category.findText(self.item["category"])
+            if idx >= 0:
+                self.category.setCurrentIndex(idx)
+
         self.weight = QDoubleSpinBox()
-        self.weight.setRange(0, 50000); self.weight.setSuffix(" g")
-        self.weight.setValue(float(self.item.get("weight_g",0) or 0))
-        self.spec = QLineEdit(self.item.get("spec",""))
-        self.note = QTextEdit(self.item.get("note",""))
-        self.fields={}
-        self.field_values = dict(self.item)
-        lay.addRow("이름", self.name)
-        lay.addRow("카테고리", self.category)
-        lay.addRow("무게", self.weight)
-        lay.addRow("기타 스펙(선택)", self.spec)
-        lay.addRow("메모", self.note)
-        self.dynamic=QFormLayout()
-        lay.addRow(self.dynamic)
+        self.weight.setRange(0, 50000)
+        self.weight.setDecimals(0)
+        self.weight.setSuffix(" g")
+        self.weight.setValue(float(self.item.get("weight_g", 0) or 0))
+
+        self.spec = QLineEdit(self.item.get("spec", ""))
+        self.spec.setPlaceholderText("브랜드, 소재, 모델명 등 (선택)")
+
+        self.note = QTextEdit(self.item.get("note", ""))
+        self.note.setPlaceholderText("추가 메모 (선택)")
+        self.note.setFixedHeight(72)
+
+        self._add_labeled_field(basic_layout, "장비 이름", self.name)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(8)
+        self._add_grid_field(grid, 0, 0, "카테고리", self.category)
+        self._add_grid_field(grid, 0, 1, "무게", self.weight)
+        basic_layout.addLayout(grid)
+        self._add_labeled_field(basic_layout, "추가 스펙", self.spec)
+        self._add_labeled_field(basic_layout, "메모", self.note)
+        content_layout.addWidget(basic)
+
+        self.detail_toggle = QToolButton()
+        self.detail_toggle.setObjectName("sectionToggle")
+        self.detail_toggle.setText("상세 사양")
+        self.detail_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.detail_toggle.setArrowType(Qt.ArrowType.DownArrow)
+        self.detail_toggle.setCheckable(True)
+        detail_values_present = any(
+            self.item.get(key) not in (None, "")
+            for key in ("season", "r_value", "comfort_c", "limit_c", "extreme_c", "capacity_l")
+        )
+        self.detail_toggle.setChecked(detail_values_present)
+        self.detail_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if detail_values_present else Qt.ArrowType.RightArrow
+        )
+        self.detail_body = QFrame()
+        self.detail_body.setObjectName("dialogSection")
+        self.detail_body_layout = QVBoxLayout(self.detail_body)
+        self.detail_body_layout.setContentsMargins(14, 12, 14, 14)
+        self.detail_body_layout.setSpacing(9)
+        content_layout.addWidget(self.detail_toggle)
+        content_layout.addWidget(self.detail_body)
+        self.detail_body.setVisible(detail_values_present)
+        self.detail_toggle.toggled.connect(self._toggle_detail)
+
+        self.pack_toggle = QToolButton()
+        self.pack_toggle.setObjectName("sectionToggle")
+        self.pack_toggle.setText("패킹 크기 및 예상 부피")
+        self.pack_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.pack_toggle.setArrowType(Qt.ArrowType.DownArrow)
+        self.pack_toggle.setCheckable(True)
+        pack_values_present = any(
+            float(self.item.get(key) or 0) > 0
+            for key in ("pack_length_cm", "pack_width_cm", "pack_height_cm")
+        )
+        self.pack_toggle.setChecked(pack_values_present)
+        self.pack_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if pack_values_present else Qt.ArrowType.RightArrow
+        )
+        self.pack_body = QFrame()
+        self.pack_body.setObjectName("dialogSection")
+        pack_layout = QVBoxLayout(self.pack_body)
+        pack_layout.setContentsMargins(14, 12, 14, 14)
+        pack_layout.setSpacing(9)
+
+        self.pack_shape = QComboBox()
+        self.pack_shape.addItems(["원통형", "직육면체"])
+        saved_shape = self.item.get("pack_shape", "원통형")
+        if saved_shape in ("원통형", "직육면체"):
+            self.pack_shape.setCurrentText(saved_shape)
+        self._add_labeled_field(pack_layout, "패킹 형태", self.pack_shape)
+
+        self.pack_grid = QGridLayout()
+        self.pack_grid.setHorizontalSpacing(10)
+        self.pack_grid.setVerticalSpacing(8)
+        pack_layout.addLayout(self.pack_grid)
+        self.pack_widgets = {}
+        for key, label in (
+            ("pack_length_cm", "길이"),
+            ("pack_width_cm", "지름 / 폭"),
+            ("pack_height_cm", "높이 / 두께"),
+        ):
+            spin = QDoubleSpinBox()
+            spin.setRange(0, 300)
+            spin.setDecimals(1)
+            spin.setSuffix(" cm")
+            spin.setSpecialValueText("미입력")
+            spin.setValue(float(self.item.get(key, 0) or 0))
+            lab = QLabel(label)
+            lab.setObjectName("fieldLabel")
+            self.pack_widgets[key] = (lab, spin)
+            spin.valueChanged.connect(self.update_volume_preview)
+
+        self.volume_preview = QLabel("치수를 입력하면 예상 부피가 표시됩니다.")
+        self.volume_preview.setObjectName("volumePreview")
+        self.volume_preview.setWordWrap(True)
+        pack_layout.addWidget(self.volume_preview)
+        content_layout.addWidget(self.pack_toggle)
+        content_layout.addWidget(self.pack_body)
+        self.pack_body.setVisible(pack_values_present)
+        self.pack_toggle.toggled.connect(self._toggle_pack)
+        self.pack_shape.currentTextChanged.connect(self.update_pack_dimensions)
+        self.update_pack_dimensions()
+        self.update_volume_preview()
+
         self.category.currentTextChanged.connect(self.rebuild_fields)
         self.rebuild_fields(self.category.currentText())
-        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject)
-        lay.addRow(buttons)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("저장")
+        buttons.button(QDialogButtonBox.StandardButton.Save).setObjectName("primaryButton")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("취소")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        outer.addWidget(buttons)
+
+    @staticmethod
+    def _add_labeled_field(layout, label_text, widget):
+        label = QLabel(label_text)
+        label.setObjectName("fieldLabel")
+        layout.addWidget(label)
+        layout.addWidget(widget)
+
+    @classmethod
+    def _add_grid_field(cls, grid, row, column, label_text, widget):
+        label = QLabel(label_text)
+        label.setObjectName("fieldLabel")
+        grid.addWidget(label, row * 2, column)
+        grid.addWidget(widget, row * 2 + 1, column)
+
+    def _toggle_detail(self, checked):
+        self.detail_body.setVisible(checked)
+        self.detail_toggle.setArrowType(Qt.ArrowType.DownArrow if checked else Qt.ArrowType.RightArrow)
+
+    def _toggle_pack(self, checked):
+        self.pack_body.setVisible(checked)
+        self.pack_toggle.setArrowType(Qt.ArrowType.DownArrow if checked else Qt.ArrowType.RightArrow)
 
     def rebuild_fields(self, category):
-        # Keep values when the user temporarily switches categories in the dialog.
-        for key, widget in self.fields.items():
+        for key, widget in self.detail_fields.items():
             self.field_values[key] = (
                 widget.currentText() if isinstance(widget, QComboBox) else widget.value()
             )
-        while self.dynamic.rowCount():
-            self.dynamic.removeRow(0)
-        self.fields={}
-        defs={
-            "텐트":[("season","계절",["3계절","4계절"])],
-            "매트":[("r_value","R-value",None)],
-            "침낭":[("comfort_c","Comfort (°C)",None),("limit_c","Limit (°C)",None),("extreme_c","Extreme (°C)",None)],
-            "배낭":[("capacity_l","용량 (L)",None)],
-            "기타":[]
-        }
-        for key,label,options in defs.get(category,[]):
-            if options:
-                widget=QComboBox(); widget.addItems(options)
-                val=self.field_values.get(key)
-                if val:
-                    ix=widget.findText(str(val))
-                    if ix>=0: widget.setCurrentIndex(ix)
+        while self.detail_body_layout.count():
+            child = self.detail_body_layout.takeAt(0)
+            widget = child.widget()
+            if widget:
+                widget.deleteLater()
+        self.detail_fields = {}
+        defs = self.DETAIL_DEFS.get(category, [])
+        if not defs:
+            empty = QLabel("이 카테고리에는 별도 사양 항목이 없습니다.")
+            empty.setObjectName("mutedLabel")
+            self.detail_body_layout.addWidget(empty)
+        else:
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(10)
+            grid.setVerticalSpacing(8)
+            for index, (key, label_text, options) in enumerate(defs):
+                if options:
+                    widget = QComboBox()
+                    widget.addItems(options)
+                    value = self.field_values.get(key)
+                    if value:
+                        idx = widget.findText(str(value))
+                        if idx >= 0:
+                            widget.setCurrentIndex(idx)
+                else:
+                    widget = QDoubleSpinBox()
+                    widget.setRange(-80 if key.endswith("_c") else 0, 100 if key.endswith("_c") else 100)
+                    widget.setDecimals(1)
+                    widget.setSpecialValueText("미입력")
+                    if self.field_values.get(key) is not None:
+                        widget.setValue(float(self.field_values[key]))
+                self.detail_fields[key] = widget
+                self._add_grid_field(grid, index // 2, index % 2, label_text, widget)
+            self.detail_body_layout.addLayout(grid)
+        self.detail_toggle.setVisible(bool(defs))
+        self.detail_body.setVisible(bool(defs) and self.detail_toggle.isChecked())
+        self.updateGeometry()
+
+    def update_pack_dimensions(self, *_):
+        shape = self.pack_shape.currentText()
+        if shape == "원통형":
+            positions = {
+                "pack_length_cm": (0, 0),
+                "pack_width_cm": (0, 1),
+            }
+            self.pack_widgets["pack_width_cm"][0].setText("지름")
+            self.pack_widgets["pack_height_cm"][0].setVisible(False)
+            self.pack_widgets["pack_height_cm"][1].setVisible(False)
+        else:
+            positions = {
+                "pack_length_cm": (0, 0),
+                "pack_width_cm": (0, 1),
+                "pack_height_cm": (1, 0),
+            }
+            self.pack_widgets["pack_width_cm"][0].setText("폭")
+            self.pack_widgets["pack_height_cm"][0].setVisible(True)
+            self.pack_widgets["pack_height_cm"][1].setVisible(True)
+        for key, (label, widget) in self.pack_widgets.items():
+            self.pack_grid.removeWidget(label)
+            self.pack_grid.removeWidget(widget)
+            if key in positions:
+                row, col = positions[key]
+                self.pack_grid.addWidget(label, row * 2, col)
+                self.pack_grid.addWidget(widget, row * 2 + 1, col)
+                label.setVisible(True)
+                widget.setVisible(True)
             else:
-                widget=QDoubleSpinBox(); widget.setRange(-80 if key.endswith("_c") else 0, 100 if key.endswith("_c") else 100)
-                widget.setDecimals(1)
-                if self.field_values.get(key) is not None: widget.setValue(float(self.field_values[key]))
-            self.fields[key]=widget
-            self.dynamic.addRow(label,widget)
-        if category in ("텐트", "매트", "침낭", "배낭"):
-            shape = QComboBox()
-            shape.addItems(["원통형", "직육면체"])
-            saved_shape = self.field_values.get("pack_shape", "원통형")
-            shape.setCurrentText(saved_shape if saved_shape in ("원통형", "직육면체") else "원통형")
-            self.fields["pack_shape"] = shape
-            self.dynamic.addRow("패킹 형태", shape)
-            packing_hint = QLabel("원통형: 길이와 지름 입력 / 직육면체: 길이·폭·높이 입력")
-            packing_hint.setWordWrap(True)
-            packing_hint.setObjectName("mutedLabel")
-            self.dynamic.addRow(packing_hint)
-            for key, label in (("pack_length_cm", "패킹 길이 (cm)"),
-                               ("pack_width_cm", "패킹 지름/폭 (cm)"),
-                               ("pack_height_cm", "패킹 높이/두께 (cm)")):
-                widget = QDoubleSpinBox()
-                widget.setRange(0, 300)
-                widget.setDecimals(1)
-                widget.setSuffix(" cm")
-                widget.setSpecialValueText("미입력")
-                if self.field_values.get(key) is not None:
-                    widget.setValue(float(self.field_values[key]))
-                self.fields[key] = widget
-                self.dynamic.addRow(label, widget)
+                label.setVisible(False)
+                widget.setVisible(False)
+        self.update_volume_preview()
+
+    def update_volume_preview(self, *_):
+        length = self.pack_widgets["pack_length_cm"][1].value()
+        width = self.pack_widgets["pack_width_cm"][1].value()
+        height = self.pack_widgets["pack_height_cm"][1].value()
+        if self.pack_shape.currentText() == "원통형" and length > 0 and width > 0:
+            volume_l = math.pi * (width / 2.0) ** 2 * length / 1000.0
+            self.volume_preview.setText(f"예상 부피  ·  약 {volume_l:.2f} L")
+        elif self.pack_shape.currentText() == "직육면체" and length > 0 and width > 0 and height > 0:
+            volume_l = length * width * height / 1000.0
+            self.volume_preview.setText(f"예상 부피  ·  약 {volume_l:.2f} L")
+        else:
+            self.volume_preview.setText("치수를 입력하면 예상 부피가 표시됩니다.")
 
     def result(self):
-        data={"name":self.name.text().strip(),"category":self.category.currentText(),
-              "weight_g":self.weight.value(),"spec":self.spec.text().strip(),
-              "note":self.note.toPlainText().strip()}
-        for key,widget in self.fields.items():
-            data[key]=widget.currentText() if isinstance(widget,QComboBox) else widget.value()
+        data = {
+            "name": self.name.text().strip(),
+            "category": self.category.currentText(),
+            "weight_g": self.weight.value(),
+            "spec": self.spec.text().strip(),
+            "note": self.note.toPlainText().strip(),
+        }
+        for key, widget in self.detail_fields.items():
+            data[key] = widget.currentText() if isinstance(widget, QComboBox) else widget.value()
+        data["pack_shape"] = self.pack_shape.currentText()
+        for key, (_, widget) in self.pack_widgets.items():
+            data[key] = widget.value()
         return data
 
 
@@ -190,10 +409,11 @@ class GearManager(QWidget):
         self.save_path = Path(save_path)
         self.items = []
         self.selected_index = None
+        self.row_widgets = []
         self.load_data()
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(32, 38, 36, 34)
+        outer.setContentsMargins(26, 28, 28, 24)
         outer.setSpacing(18)
 
         header = QHBoxLayout()
@@ -339,6 +559,7 @@ class GearManager(QWidget):
         temp_path.replace(self.save_path)
 
     def refresh_list(self):
+        self.row_widgets = []
         while self.list_layout.count():
             child = self.list_layout.takeAt(0)
             widget = child.widget()
@@ -348,6 +569,7 @@ class GearManager(QWidget):
         for i, item in enumerate(self.items):
             row = QFrame()
             row.setObjectName("gearRow")
+            row.setProperty("selected", i == self.selected_index)
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(8, 5, 8, 5)
             check = QCheckBox()
@@ -359,6 +581,9 @@ class GearManager(QWidget):
             name_btn.setToolTip("상세 정보 보기")
             name_btn.clicked.connect(lambda checked=False, idx=i: self.select_item(idx))
             row_layout.addWidget(name_btn, 1)
+            category_tag = QLabel(item.get("category", "기타"))
+            category_tag.setObjectName("categoryTag")
+            row_layout.addWidget(category_tag)
             try:
                 weight_g = max(0.0, float(item.get("weight_g", 0) or 0))
             except (TypeError, ValueError):
@@ -367,6 +592,7 @@ class GearManager(QWidget):
             weight.setObjectName("mutedLabel")
             row_layout.addWidget(weight)
             self.list_layout.addWidget(row)
+            self.row_widgets.append(row)
             if item.get("packed"):
                 checked_total += weight_g
         self.list_layout.addStretch(1)
@@ -378,7 +604,14 @@ class GearManager(QWidget):
     def toggle_packed(self, index, state):
         self.items[index]["packed"] = state == Qt.CheckState.Checked.value
         self.save_data()
-        self.refresh_list()
+        checked_total = 0.0
+        for item in self.items:
+            if item.get("packed"):
+                try:
+                    checked_total += max(0.0, float(item.get("weight_g", 0) or 0))
+                except (TypeError, ValueError):
+                    continue
+        self.total_value.setText(f"{checked_total:,.0f} g  /  {checked_total / 1000:.2f} kg")
 
     def gear_sets_dir(self):
         folder = self.save_path.parent / "gear_sets"
@@ -477,6 +710,10 @@ class GearManager(QWidget):
 
     def select_item(self, index):
         self.selected_index = index
+        for row_index, row in enumerate(self.row_widgets):
+            row.setProperty("selected", row_index == index)
+            row.style().unpolish(row)
+            row.style().polish(row)
         self.show_detail(index)
 
     def show_detail(self, index):
@@ -498,7 +735,9 @@ class GearManager(QWidget):
             ("pack_height_cm", "패킹 높이/두께", " cm")
         ):
             value = item.get(key)
-            if value is not None and value != "":
+            if value not in (None, "", 0, 0.0):
+                if key == "pack_height_cm" and item.get("pack_shape", "원통형") == "원통형":
+                    continue
                 structured.append(f"{label}: {value}{suffix}")
         spec_lines = [item.get("spec", "").strip()] if item.get("spec", "").strip() else []
         spec_lines.extend(structured)
@@ -559,61 +798,158 @@ class ColdSimulator(QWidget):
         self.load_records()
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(32, 34, 36, 30)
-        outer.setSpacing(14)
-        eyebrow = QLabel("LAID-BACK CHECKER  /  MODULE")
+        outer.setContentsMargins(26, 26, 28, 24)
+        outer.setSpacing(12)
+        eyebrow = QLabel("LAID-BACK CHECKER  /  COLD")
         eyebrow.setObjectName("eyebrow")
-        title = QLabel("COLD SIMULATOR")
+        title = QLabel("혹한기 시뮬레이터")
         title.setObjectName("moduleTitle")
-        desc = QLabel("장비와 현장 조건을 바탕으로 보온 적합성을 참고합니다.")
+        desc = QLabel("사용 장비와 야영 조건을 바탕으로 보온 적합성을 참고합니다.")
         desc.setObjectName("moduleDesc")
-        outer.addWidget(eyebrow); outer.addWidget(title); outer.addWidget(desc)
+        outer.addWidget(eyebrow)
+        outer.addWidget(title)
+        outer.addWidget(desc)
 
         split = QSplitter(Qt.Orientation.Horizontal)
-        left = QFrame(); left.setObjectName("gearPanel")
-        ll = QVBoxLayout(left); ll.setContentsMargins(16,14,16,14); ll.setSpacing(9)
-        lh=QLabel("신체 정보 및 장비"); lh.setObjectName("panelTitle"); ll.addWidget(lh)
-        form1=QFormLayout()
-        self.height=QDoubleSpinBox(); self.height.setRange(100,230); self.height.setValue(168); self.height.setSuffix(" cm")
-        self.body_weight=QDoubleSpinBox(); self.body_weight.setRange(30,250); self.body_weight.setValue(70); self.body_weight.setSuffix(" kg")
-        self.sensitivity=QComboBox(); self.sensitivity.addItems(self.SENS); self.sensitivity.setCurrentText("보통")
-        self.bag=QComboBox(); self.mat=QComboBox()
-        form1.addRow("키",self.height); form1.addRow("몸무게",self.body_weight)
-        form1.addRow("추위 민감도",self.sensitivity); form1.addRow("침낭",self.bag); form1.addRow("매트",self.mat)
+        split.setChildrenCollapsible(False)
+        split.setHandleWidth(8)
+
+        left = QFrame()
+        left.setObjectName("gearPanel")
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(16, 16, 16, 14)
+        ll.setSpacing(10)
+        lh = QLabel("사용자 및 장비")
+        lh.setObjectName("panelTitle")
+        ll.addWidget(lh)
+
+        form1 = QFormLayout()
+        form1.setHorizontalSpacing(12)
+        form1.setVerticalSpacing(10)
+        self.height = QDoubleSpinBox()
+        self.height.setRange(100, 230)
+        self.height.setValue(168)
+        self.height.setSuffix(" cm")
+        self.body_weight = QDoubleSpinBox()
+        self.body_weight.setRange(30, 250)
+        self.body_weight.setValue(70)
+        self.body_weight.setSuffix(" kg")
+        self.sensitivity = QComboBox()
+        self.sensitivity.addItems(self.SENS)
+        self.sensitivity.setCurrentText("보통")
+        self.bag = QComboBox()
+        self.mat = QComboBox()
+        form1.addRow("키", self.height)
+        form1.addRow("몸무게", self.body_weight)
+        form1.addRow("추위 민감도", self.sensitivity)
+        form1.addRow("침낭", self.bag)
+        form1.addRow("매트", self.mat)
         ll.addLayout(form1)
         self.refresh_gear_choices()
-        privacy=QLabel("키·몸무게는 초기 실험용 개인 지수에만 반영되며, 실제 체온이나 저체온 위험을 예측하지 않습니다.\n판정은 베이스레이어 등 방한 의류를 갖춰 입고, 침낭·매트를 정상적으로 사용한다는 가정의 참고값입니다. 의류 구성·젖음·개인차에 따라 실제 체감은 달라집니다.")
-        privacy.setObjectName("mutedLabel"); privacy.setWordWrap(True); ll.addWidget(privacy)
+
+        privacy = QLabel(
+            "신체 정보와 민감도는 참고용 보정에 사용됩니다. 실제 체온이나 저체온 위험을 예측하지 않습니다."
+        )
+        privacy.setObjectName("mutedLabel")
+        privacy.setWordWrap(True)
+        ll.addWidget(privacy)
         ll.addStretch(1)
 
-        right=QFrame(); right.setObjectName("gearPanel")
-        rl=QVBoxLayout(right); rl.setContentsMargins(16,14,16,14); rl.setSpacing(9)
-        rh=QLabel("환경 조건"); rh.setObjectName("panelTitle"); rl.addWidget(rh)
-        form2=QFormLayout()
-        self.min_temp=QDoubleSpinBox(); self.min_temp.setRange(-60,40); self.min_temp.setValue(-10); self.min_temp.setSuffix(" °C")
-        self.avg_temp=QDoubleSpinBox(); self.avg_temp.setRange(-60,40); self.avg_temp.setValue(-5); self.avg_temp.setSuffix(" °C")
-        self.wind=QDoubleSpinBox(); self.wind.setRange(0,150); self.wind.setValue(5); self.wind.setSuffix(" m/s")
-        self.gust=QDoubleSpinBox(); self.gust.setRange(0,200); self.gust.setValue(10); self.gust.setSuffix(" m/s")
-        self.humidity=QDoubleSpinBox(); self.humidity.setRange(0,100); self.humidity.setValue(60); self.humidity.setSuffix(" %")
-        self.precip=QComboBox(); self.precip.addItems(["없음","비","눈"])
-        self.ground=QComboBox(); self.ground.addItems(["건조","습윤","적설","결빙"])
-        self.shelter=QComboBox(); self.shelter.addItems(["일반","바람 노출","바람 차단"])
-        self.vent=QComboBox(); self.vent.addItems(["보통","환기 불량","환기 양호"])
-        form2.addRow("예상 최저 기온",self.min_temp); form2.addRow("예상 평균 기온",self.avg_temp)
-        form2.addRow("평균 풍속",self.wind); form2.addRow("순간 최대 풍속",self.gust)
-        form2.addRow("습도",self.humidity); form2.addRow("강수·적설",self.precip)
-        form2.addRow("지면 상태",self.ground); form2.addRow("설영 환경",self.shelter)
-        form2.addRow("텐트 환기",self.vent)
-        rl.addLayout(form2)
-        split.addWidget(left); split.addWidget(right); split.setSizes([1,1])
-        outer.addWidget(split,1)
+        right = QFrame()
+        right.setObjectName("gearPanel")
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(16, 16, 16, 14)
+        rl.setSpacing(10)
+        rh = QLabel("야영 환경")
+        rh.setObjectName("panelTitle")
+        rl.addWidget(rh)
 
-        bottom=QHBoxLayout()
-        self.analyze=QPushButton("분석하기"); self.analyze.setObjectName("primaryButton")
-        self.analyze.clicked.connect(self.analyze_conditions)
-        self.records_btn=QPushButton("개인 기록")
+        self.min_temp = QDoubleSpinBox()
+        self.min_temp.setRange(-60, 40)
+        self.min_temp.setValue(-10)
+        self.min_temp.setSuffix(" °C")
+        self.avg_temp = QDoubleSpinBox()
+        self.avg_temp.setRange(-60, 40)
+        self.avg_temp.setValue(-5)
+        self.avg_temp.setSuffix(" °C")
+        self.wind = QDoubleSpinBox()
+        self.wind.setRange(0, 150)
+        self.wind.setValue(5)
+        self.wind.setSuffix(" m/s")
+        basic_env = QFormLayout()
+        basic_env.setHorizontalSpacing(12)
+        basic_env.setVerticalSpacing(10)
+        basic_env.addRow("예상 최저 기온", self.min_temp)
+        basic_env.addRow("예상 평균 기온", self.avg_temp)
+        basic_env.addRow("평균 풍속", self.wind)
+        rl.addLayout(basic_env)
+
+        self.gust = QDoubleSpinBox()
+        self.gust.setRange(0, 200)
+        self.gust.setValue(10)
+        self.gust.setSuffix(" m/s")
+        self.humidity = QDoubleSpinBox()
+        self.humidity.setRange(0, 100)
+        self.humidity.setValue(60)
+        self.humidity.setSuffix(" %")
+        self.precip = QComboBox()
+        self.precip.addItems(["없음", "비", "눈"])
+        self.ground = QComboBox()
+        self.ground.addItems(["건조", "습윤", "적설", "결빙"])
+        self.shelter = QComboBox()
+        self.shelter.addItems(["일반", "바람 노출", "바람 차단"])
+        self.vent = QComboBox()
+        self.vent.addItems(["보통", "환기 불량", "환기 양호"])
+
+        self.environment_toggle = QToolButton()
+        self.environment_toggle.setObjectName("sectionToggle")
+        self.environment_toggle.setText("상세 환경 조건")
+        self.environment_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.environment_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        self.environment_toggle.setCheckable(True)
+        rl.addWidget(self.environment_toggle)
+
+        self.environment_details = QFrame()
+        self.environment_details.setObjectName("subtleSection")
+        detail_layout = QVBoxLayout(self.environment_details)
+        detail_layout.setContentsMargins(12, 10, 12, 10)
+        detail_layout.setSpacing(8)
+        detail_form = QFormLayout()
+        detail_form.setHorizontalSpacing(10)
+        detail_form.setVerticalSpacing(8)
+        detail_form.addRow("순간 최대 풍속", self.gust)
+        detail_form.addRow("습도", self.humidity)
+        detail_form.addRow("강수·적설", self.precip)
+        detail_form.addRow("지면 상태", self.ground)
+        detail_form.addRow("설영 환경", self.shelter)
+        detail_form.addRow("텐트 환기", self.vent)
+        detail_layout.addLayout(detail_form)
+        self.environment_details.setVisible(False)
+        self.environment_toggle.toggled.connect(
+            lambda checked: (
+                self.environment_details.setVisible(checked),
+                self.environment_toggle.setArrowType(
+                    Qt.ArrowType.DownArrow if checked else Qt.ArrowType.RightArrow
+                )
+            )
+        )
+        rl.addWidget(self.environment_details)
+        rl.addStretch(1)
+
+        split.addWidget(left)
+        split.addWidget(right)
+        split.setSizes([1, 1])
+        outer.addWidget(split, 1)
+
+        bottom = QHBoxLayout()
+        self.records_btn = QPushButton("개인 기록")
         self.records_btn.clicked.connect(self.show_records)
-        bottom.addWidget(self.records_btn); bottom.addStretch(1); bottom.addWidget(self.analyze)
+        bottom.addWidget(self.records_btn)
+        bottom.addStretch(1)
+        self.analyze = QPushButton("분석하기")
+        self.analyze.setObjectName("primaryButton")
+        self.analyze.clicked.connect(self.analyze_conditions)
+        bottom.addWidget(self.analyze)
         outer.addLayout(bottom)
 
     def showEvent(self, event):
@@ -1150,7 +1486,7 @@ class CondensationChecker(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         outer=QVBoxLayout(self)
-        outer.setContentsMargins(32,34,36,30)
+        outer.setContentsMargins(26, 26, 28, 24)
         outer.setSpacing(14)
 
         eyebrow=QLabel("LAID-BACK CHECKER  /  MODULE"); eyebrow.setObjectName("eyebrow")
@@ -1313,7 +1649,7 @@ class WeatherCrosscheck(QWidget):
         self.worker = None
         self.rain_mode = False
         self.load_favorites()
-        outer=QVBoxLayout(self); outer.setContentsMargins(32,30,36,26); outer.setSpacing(12)
+        outer=QVBoxLayout(self); outer.setContentsMargins(26,26,28,24); outer.setSpacing(10)
         head=QHBoxLayout()
         titles=QVBoxLayout()
         eyebrow=QLabel("LAID-BACK CHECKER  /  MODULE"); eyebrow.setObjectName("eyebrow")
@@ -1324,30 +1660,36 @@ class WeatherCrosscheck(QWidget):
         head.addLayout(titles); head.addStretch(1)
         outer.addLayout(head)
 
-        controls=QFrame(); controls.setObjectName("gearPanel")
-        cl=QHBoxLayout(controls); cl.setContentsMargins(14,10,14,10); cl.setSpacing(10)
-        self.place=QComboBox()
-        for name,lat,lon,alt,kind in self.LOCATIONS:
-            self.place.addItem(f"{name} · {kind}",(name,lat,lon,alt,kind))
-        self.place.setMinimumWidth(230)
-        self.date_pick=QDateEdit()
+        controls = QFrame()
+        controls.setObjectName("gearPanel")
+        control_layout = QVBoxLayout(controls)
+        control_layout.setContentsMargins(14, 12, 14, 12)
+        control_layout.setSpacing(9)
+
+        self.place = QComboBox()
+        for name, lat, lon, alt, kind in self.LOCATIONS:
+            self.place.addItem(f"{name} · {kind}", (name, lat, lon, alt, kind))
+        self.place.setMinimumWidth(180)
+        self.date_pick = QDateEdit()
         self.date_pick.setCalendarPopup(True)
         self.date_pick.setDisplayFormat("yyyy-MM-dd")
-        today=QDate.currentDate()
+        today = QDate.currentDate()
         self.date_pick.setDate(today)
         self.date_pick.setMinimumDate(today)
         self.date_pick.setMaximumDate(today.addDays(15))
         self.date_pick.setToolTip("오늘부터 15일 이내의 예보 날짜를 선택할 수 있습니다.")
         self.date_pick.setMinimumWidth(126)
-        self.fav=QPushButton("☆ 즐겨찾기")
-        self.rain=QPushButton("강수 비교")
+        self.fav = QPushButton("☆ 즐겨찾기")
+        self.fav.setObjectName("secondaryButton")
+
+        self.rain = QPushButton("강수 비교")
         self.rain.setObjectName("secondaryButton")
         self.model_pick = QComboBox()
-        self.model_pick.addItem("유럽 예보 · ECMWF", "ECMWF IFS")
-        self.model_pick.addItem("미국 예보 · NOAA", "NOAA GFS")
-        self.model_pick.addItem("독일 예보 · DWD", "DWD ICON")
-        self.model_pick.setMinimumWidth(155)
-        self.model_pick.setToolTip("전체 기상 비교에서 표시할 예보 모델을 선택합니다.")
+        self.model_pick.addItem("유럽 · ECMWF", "ECMWF IFS")
+        self.model_pick.addItem("미국 · NOAA", "NOAA GFS")
+        self.model_pick.addItem("독일 · DWD", "DWD ICON")
+        self.model_pick.setMinimumWidth(140)
+        self.model_pick.setToolTip("표시할 예보 모델을 선택합니다.")
         self.cached_results = None
         self.cached_indexes = None
         self.cached_times = None
@@ -1355,13 +1697,29 @@ class WeatherCrosscheck(QWidget):
         self.cached_start = None
         self.cached_end = None
         self.model_pick.currentIndexChanged.connect(self.render_cached_forecast)
-        self.rain.setToolTip("세 예보 모델의 시간별 강수확률(%)과 강수량(mm)을 비교합니다.")
+        self.rain.setToolTip("세 예보 모델의 시간별 강수확률과 강수량을 비교합니다.")
         self.rain.clicked.connect(self.load_rain_crosscheck)
-        self.fetch=QPushButton("예보 불러오기"); self.fetch.setObjectName("primaryButton")
+        self.fetch = QPushButton("예보 불러오기")
+        self.fetch.setObjectName("primaryButton")
         self.fetch.clicked.connect(self.load_forecast)
-        cl.addWidget(QLabel("장소")); cl.addWidget(self.place,1)
-        cl.addWidget(QLabel("날짜")); cl.addWidget(self.date_pick)
-        cl.addWidget(self.fav); cl.addWidget(self.rain); cl.addWidget(self.model_pick); cl.addWidget(self.fetch)
+
+        row1 = QHBoxLayout()
+        row1.setSpacing(8)
+        row1.addWidget(QLabel("장소"))
+        row1.addWidget(self.place, 1)
+        row1.addWidget(QLabel("날짜"))
+        row1.addWidget(self.date_pick)
+        row1.addWidget(self.fav)
+        control_layout.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        row2.setSpacing(8)
+        row2.addWidget(QLabel("표시 모델"))
+        row2.addWidget(self.model_pick)
+        row2.addWidget(self.rain)
+        row2.addStretch(1)
+        row2.addWidget(self.fetch)
+        control_layout.addLayout(row2)
         outer.addWidget(controls)
 
         self.status=QLabel("장소를 선택하고 예보 불러오기를 눌러주세요.")
@@ -1601,141 +1959,136 @@ class WeatherCrosscheck(QWidget):
 
 
 class RestrictionMap(QWidget):
-    """Offline admin map with user-editable freehand overlay and scrollable legend."""
+    """Lightweight offline map with a simple annotation toolset."""
     def __init__(self, parent=None):
         super().__init__(parent)
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(32, 30, 36, 26)
-        outer.setSpacing(12)
+        outer.setContentsMargins(26, 26, 28, 24)
+        outer.setSpacing(10)
 
-        eyebrow = QLabel("LAID-BACK CHECKER  /  MODULE")
+        eyebrow = QLabel("LAID-BACK CHECKER  /  MAP")
         eyebrow.setObjectName("eyebrow")
-        title = QLabel("CAMP RESTRICTION MAP")
+        title = QLabel("야영 제한 지도")
         title.setObjectName("moduleTitle")
-        desc = QLabel("지도 위에 직접 표시 · 붓으로 칠하기 / 지우기")
+        desc = QLabel("오프라인 지도에 개인 메모를 표시합니다.")
         desc.setObjectName("moduleDesc")
         outer.addWidget(eyebrow)
         outer.addWidget(title)
         outer.addWidget(desc)
 
         body = QHBoxLayout()
-        body.setSpacing(16)
+        body.setSpacing(14)
 
-        left = QVBoxLayout()
-        left.setSpacing(8)
-        tools = QHBoxLayout()
-        tools.setSpacing(8)
-        self.paint_btn = QPushButton("🔴 칠하기")
+        map_column = QVBoxLayout()
+        map_column.setSpacing(8)
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(6)
+
+        self.paint_btn = QPushButton("표시")
         self.erase_btn = QPushButton("지우개")
         self.clear_btn = QPushButton("전체 지우기")
-        for b in (self.paint_btn, self.erase_btn, self.clear_btn):
-            b.setObjectName("secondaryButton")
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
         self.paint_btn.setObjectName("primaryButton")
+        self.erase_btn.setObjectName("secondaryButton")
+        self.clear_btn.setObjectName("secondaryButton")
+        for button in (self.paint_btn, self.erase_btn, self.clear_btn):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.paint_btn.clicked.connect(lambda: self.map_view.set_tool("paint"))
         self.erase_btn.clicked.connect(lambda: self.map_view.set_tool("erase"))
         self.clear_btn.clicked.connect(self.clear_paint)
-        tools.addWidget(self.paint_btn)
-        tools.addWidget(self.erase_btn)
-        tools.addWidget(self.clear_btn)
-        tools.addStretch(1)
-        left.addLayout(tools)
+        toolbar.addWidget(self.paint_btn)
+        toolbar.addWidget(self.erase_btn)
+        toolbar.addWidget(self.clear_btn)
+        toolbar.addStretch(1)
+        map_column.addLayout(toolbar)
 
         self.map_view = KoreaMapCanvas()
         self.map_view.toolChanged.connect(self.update_tool_buttons)
-        left.addWidget(self.map_view, 1)
-        body.addLayout(left, 3)
+        map_column.addWidget(self.map_view, 1)
+        body.addLayout(map_column, 1)
 
         side = QFrame()
         side.setObjectName("gearPanel")
+        side.setMinimumWidth(230)
+        side.setMaximumWidth(285)
         sl = QVBoxLayout(side)
-        sl.setContentsMargins(20, 20, 20, 20)
+        sl.setContentsMargins(16, 16, 16, 14)
         sl.setSpacing(12)
 
-        key = QLabel("MAP LEGEND")
-        key.setObjectName("panelTitle")
-        sl.addWidget(key)
-        sl.addWidget(self.legend_row("#D94A45", "법적 야영 금지", "공식 근거와 실제 금지 경계가 확인된 구역"))
-        sl.addWidget(self.legend_row("#858B86", "확인 자료 없음", "공식 근거·경계가 확인되지 않은 구역"))
-        sl.addWidget(self.legend_row("#D94A45", "내가 표시한 영역", "사용자가 붓으로 직접 표시한 영역 · 법적 판정 아님"))
+        legend_title = QLabel("표시 안내")
+        legend_title.setObjectName("panelTitle")
+        sl.addWidget(legend_title)
+        sl.addWidget(self.legend_row("#858B86", "행정구역 경계", "SGIS 시군구 경계 기반 오프라인 지도"))
+        sl.addWidget(self.legend_row("#D94A45", "개인 표시", "직접 칠한 영역 · 고정 투명도"))
+        line = QFrame()
+        line.setFrameShape(QFrame.Shape.HLine)
+        line.setObjectName("separator")
+        sl.addWidget(line)
 
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setObjectName("separator")
-        sl.addWidget(sep)
-
-        detail_title = QLabel("대한민국")
-        detail_title.setObjectName("detailTitle")
-        sl.addWidget(detail_title)
-        detail = QLabel(
-            "행정구역 경계는 국가데이터처 SGIS 2025년 2분기 자료입니다.\n\n"
-            "지도 위에서 붓으로 원하는 부분만 직접 칠하거나 지울 수 있습니다. "
-            "행정구역 전체가 아니라 경계 안쪽의 일부만 표시할 수 있습니다.\n\n"
-            "직접 칠한 빨간색은 개인 메모용 표시이며, 법적으로 야영이 금지됐다는 공식 판정은 아닙니다. "
-            "공식 법령·고시와 정확한 공간 경계가 확인된 자료만 법적 금지구역으로 확정해야 합니다."
-        )
-        detail.setWordWrap(True)
-        detail.setObjectName("mutedLabel")
-        detail.setMinimumWidth(0)
-        sl.addWidget(detail)
-
-        source_title = QLabel("공식 자료 확인")
-        source_title.setObjectName("panelTitle")
-        sl.addWidget(source_title)
-        for label, url in [
-            ("국가데이터처 SGIS 행정경계", "https://www.data.go.kr/data/15129688/fileData.do"),
-            ("국립공원공단 공원경계 자료", "https://www.data.go.kr/data/15017313/fileData.do"),
-            ("전국 도시공원 표준데이터", "https://www.data.go.kr/data/15012890/standard.do"),
-            ("전국 주차장 표준데이터", "https://www.data.go.kr/data/15012896/standard.do"),
-            ("산림공간정보서비스", "https://map.forest.go.kr/"),
-        ]:
-            button = QPushButton(label)
-            button.setObjectName("secondaryButton")
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.clicked.connect(
-                lambda checked=False, target=url: QDesktopServices.openUrl(QUrl(target))
-            )
-            sl.addWidget(button)
-
+        note_title = QLabel("안내")
+        note_title.setObjectName("panelTitle")
+        sl.addWidget(note_title)
         note = QLabel(
-            "취사·화기만 제한되는 곳, 입산통제·탐방로 폐쇄 구역은 법적 야영 금지와 구분해야 합니다. "
-            "지도에 표시가 없다고 야영이 허용된다는 뜻은 아닙니다."
+            "빨간색 표시는 개인 메모입니다. 법적 야영 금지 구역을 자동 판정하지 않습니다. "
+            "표시가 없다고 야영이 허용된다는 뜻은 아니므로 현장 안내와 공식 고시를 확인하세요."
         )
         note.setWordWrap(True)
         note.setObjectName("mutedLabel")
         sl.addWidget(note)
+
+        self.sources_toggle = QToolButton()
+        self.sources_toggle.setObjectName("sectionToggle")
+        self.sources_toggle.setText("공식 자료 확인")
+        self.sources_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.sources_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        self.sources_toggle.setCheckable(True)
+        sl.addWidget(self.sources_toggle)
+
+        self.sources_panel = QWidget()
+        sources_layout = QVBoxLayout(self.sources_panel)
+        sources_layout.setContentsMargins(0, 0, 0, 0)
+        sources_layout.setSpacing(5)
+        for label, url in [
+            ("SGIS 행정경계", "https://www.data.go.kr/data/15129688/fileData.do"),
+            ("국립공원 경계", "https://www.data.go.kr/data/15017313/fileData.do"),
+            ("산림공간정보", "https://map.forest.go.kr/"),
+        ]:
+            button = QPushButton(label)
+            button.setObjectName("linkButton")
+            button.clicked.connect(lambda checked=False, target=url: QDesktopServices.openUrl(QUrl(target)))
+            sources_layout.addWidget(button)
+        self.sources_panel.setVisible(False)
+        self.sources_toggle.toggled.connect(self._toggle_sources)
+        sl.addWidget(self.sources_panel)
         sl.addStretch(1)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(side)
-        scroll.setMinimumWidth(300)
-        body.addWidget(scroll, 2)
+        body.addWidget(side)
         outer.addLayout(body, 1)
+
+    def _toggle_sources(self, checked):
+        self.sources_panel.setVisible(checked)
+        self.sources_toggle.setArrowType(Qt.ArrowType.DownArrow if checked else Qt.ArrowType.RightArrow)
 
     def update_tool_buttons(self, tool):
         self.paint_btn.setObjectName("primaryButton" if tool == "paint" else "secondaryButton")
         self.erase_btn.setObjectName("primaryButton" if tool == "erase" else "secondaryButton")
-        self.paint_btn.style().unpolish(self.paint_btn)
-        self.paint_btn.style().polish(self.paint_btn)
-        self.erase_btn.style().unpolish(self.erase_btn)
-        self.erase_btn.style().polish(self.erase_btn)
+        for button in (self.paint_btn, self.erase_btn):
+            button.style().unpolish(button)
+            button.style().polish(button)
 
     def clear_paint(self):
         answer = QMessageBox.question(
-            self, "표시 지우기", "지도에 직접 칠한 표시를 모두 지울까요?",
+            self, "표시 지우기", "지도에 직접 표시한 내용을 모두 지울까요?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No
         )
         if answer == QMessageBox.StandardButton.Yes:
             self.map_view.clear_strokes()
 
-    def legend_row(self, color, title, sub):
+    @staticmethod
+    def legend_row(color, title, sub):
         row = QHBoxLayout()
         swatch = QLabel()
-        swatch.setFixedSize(13, 13)
+        swatch.setFixedSize(12, 12)
         swatch.setStyleSheet(f"background:{color}; border-radius:3px;")
         texts = QVBoxLayout()
         heading = QLabel(title)
@@ -1753,26 +2106,29 @@ class RestrictionMap(QWidget):
 
 
 class KoreaMapCanvas(QWidget):
-    """Cached offline SGIS map with non-destructive freehand paint/erase overlay."""
+    """Static raster map plus a separate user-annotation overlay."""
     toolChanged = Signal(str)
-    _map_data = None
+    OVERLAY_OPACITY = 0.54
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(420, 480)
+        self.setMinimumSize(360, 380)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.setMouseTracking(False)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, False)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+
         self.tool = "paint"
         self.brush_px = 20
         self.strokes = []
         self.active_stroke = None
         self.base_cache = QPixmap()
         self.overlay = QImage()
-        self.clip_cache = QPainterPath()
         self._cache_size = None
+        self.map_source = QPixmap(str(resource_path("assets/korea_map_base.png")))
+        self.mask_source = QPixmap(str(resource_path("assets/korea_map_mask.png")))
+        self.mask_cache = QImage()
 
         app_dir = Path(QStandardPaths.writableLocation(
             QStandardPaths.StandardLocation.AppLocalDataLocation
@@ -1780,13 +2136,13 @@ class KoreaMapCanvas(QWidget):
         app_dir.mkdir(parents=True, exist_ok=True)
         self.stroke_path = app_dir / "map_paint.json"
         self.load_strokes()
-        if KoreaMapCanvas._map_data is None:
-            packed = base64.b64decode(KOREA_MAP_DATA_B64)
-            KoreaMapCanvas._map_data = json.loads(zlib.decompress(packed).decode("utf-8"))
 
     def set_tool(self, tool):
         self.tool = "erase" if tool == "erase" else "paint"
-        self.setCursor(Qt.CursorShape.CrossCursor if self.tool == "paint" else Qt.CursorShape.PointingHandCursor)
+        self.setCursor(
+            Qt.CursorShape.PointingHandCursor if self.tool == "erase"
+            else Qt.CursorShape.CrossCursor
+        )
         self.toolChanged.emit(self.tool)
 
     def load_strokes(self):
@@ -1796,8 +2152,10 @@ class KoreaMapCanvas(QWidget):
                 if isinstance(data, list):
                     self.strokes = [
                         x for x in data
-                        if isinstance(x, dict) and x.get("mode") in ("paint", "erase")
+                        if isinstance(x, dict)
+                        and x.get("mode") in ("paint", "erase")
                         and isinstance(x.get("points"), list)
+                        and len(x.get("points", [])) > 0
                     ]
         except Exception:
             self.strokes = []
@@ -1806,7 +2164,8 @@ class KoreaMapCanvas(QWidget):
         try:
             self.stroke_path.parent.mkdir(parents=True, exist_ok=True)
             temp = self.stroke_path.with_suffix(".tmp")
-            temp.write_text(json.dumps(self.strokes, ensure_ascii=False), encoding="utf-8")
+            temp.write_text(json.dumps(self.strokes, ensure_ascii=False, separators=(",", ":")),
+                            encoding="utf-8")
             temp.replace(self.stroke_path)
         except Exception:
             pass
@@ -1819,15 +2178,17 @@ class KoreaMapCanvas(QWidget):
         self.update()
 
     def map_rect(self):
-        data = self._map_data
-        minx, miny, maxx, maxy = data["b"]
-        span_x, span_y = maxx - minx, maxy - miny
-        margin_x, margin_y = 28, 34
-        scale = min((self.width() - margin_x * 2) / span_x,
-                    (self.height() - margin_y * 2) / span_y)
-        draw_w, draw_h = span_x * scale, span_y * scale
+        margin_x, margin_top, margin_bottom = 18, 12, 30
+        available_w = max(1, self.width() - margin_x * 2)
+        available_h = max(1, self.height() - margin_top - margin_bottom)
+        ratio = self.map_source.width() / max(1, self.map_source.height())
+        draw_w = min(available_w, available_h * ratio)
+        draw_h = draw_w / ratio
+        if draw_h > available_h:
+            draw_h = available_h
+            draw_w = draw_h * ratio
         ox = (self.width() - draw_w) / 2
-        oy = (self.height() - draw_h) / 2
+        oy = margin_top + (available_h - draw_h) / 2
         return ox, oy, draw_w, draw_h
 
     def widget_to_norm(self, point):
@@ -1838,109 +2199,98 @@ class KoreaMapCanvas(QWidget):
         y = (point.y() - oy) / draw_h
         if x < 0 or x > 1 or y < 0 or y > 1:
             return None
-        return [round(x, 6), round(y, 6)]
-
-    def country_clip_path(self):
-        data = self._map_data
-        ox, oy, draw_w, draw_h = self.map_rect()
-        clip = QPainterPath()
-        clip.setFillRule(Qt.FillRule.OddEvenFill)
-        for feature in data["f"]:
-            for polygon in feature["p"]:
-                for ring in polygon:
-                    if len(ring) < 3:
-                        continue
-                    path = QPainterPath()
-                    x0, y0 = ring[0]
-                    path.moveTo(ox + (x0 / 100000) * draw_w,
-                                oy + (y0 / 100000) * draw_h)
-                    for x, y in ring[1:]:
-                        path.lineTo(ox + (x / 100000) * draw_w,
-                                    oy + (y / 100000) * draw_h)
-                    path.closeSubpath()
-                    clip.addPath(path)
-        return clip
+        return [round(x, 5), round(y, 5)]
 
     def draw_base_map(self):
         self.base_cache = QPixmap(self.size())
         self.base_cache.fill(QColor("#171d18"))
         painter = QPainter(self.base_cache)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        data = self._map_data
-        ox, oy, draw_w, draw_h = self.map_rect()
-        pen = QPen(QColor("#59645a"))
-        pen.setWidthF(0.75)
-        painter.setPen(pen)
-        painter.setBrush(QColor("#858B86"))
-        for feature in data["f"]:
-            feature_path = QPainterPath()
-            feature_path.setFillRule(Qt.FillRule.OddEvenFill)
-            for polygon in feature["p"]:
-                for ring in polygon:
-                    if len(ring) < 3:
-                        continue
-                    first_x, first_y = ring[0]
-                    feature_path.moveTo(ox + (first_x / 100000) * draw_w,
-                                        oy + (first_y / 100000) * draw_h)
-                    for nx, ny in ring[1:]:
-                        feature_path.lineTo(ox + (nx / 100000) * draw_w,
-                                            oy + (ny / 100000) * draw_h)
-                    feature_path.closeSubpath()
-            painter.drawPath(feature_path)
-        painter.setPen(QColor("#aeb5a8"))
-        painter.setFont(QFont("Malgun Gothic", 9, QFont.Weight.DemiBold))
-        painter.drawText(self.rect().adjusted(0, 0, 0, -8),
-                         Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
-                         "국가데이터처 SGIS · 2025년 2분기 시군구 경계")
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        if not self.map_source.isNull():
+            ox, oy, draw_w, draw_h = self.map_rect()
+            target = QRectF(ox, oy, draw_w, draw_h)
+            painter.drawPixmap(target, self.map_source, QRectF(self.map_source.rect()))
+        painter.setPen(QColor("#879181"))
+        painter.setFont(QFont("Malgun Gothic", 8))
+        painter.drawText(
+            self.rect().adjusted(0, 0, 0, -7),
+            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
+            "국가데이터처 SGIS · 2025년 2분기 시군구 경계"
+        )
         painter.end()
 
     def stroke_to_overlay(self, painter, stroke, previous=None, current=None):
-        pts = stroke.get("points", [])
+        points = stroke.get("points", [])
         if current is not None:
-            pts = [previous, current] if previous is not None else [current]
-        if not pts:
+            points = [previous, current] if previous is not None else [current]
+        if not points:
             return
         ox, oy, draw_w, draw_h = self.map_rect()
         width = max(2.0, float(stroke.get("width", 0.018)) * draw_w)
-        pen = QPen(QColor(217, 74, 69, 142), width, Qt.PenStyle.SolidLine,
+        # Store strokes as fully opaque shapes. Opacity is applied once at display time,
+        # so overlapping strokes never become darker or more opaque.
+        pen = QPen(QColor(217, 74, 69, 255), width, Qt.PenStyle.SolidLine,
                    Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)
         if stroke.get("mode") == "erase":
             painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)
         else:
             painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
-        if len(pts) == 1:
-            x, y = pts[0]
+        if len(points) == 1:
+            x, y = points[0]
             painter.drawPoint(round(ox + x * draw_w), round(oy + y * draw_h))
         else:
-            for first, second in zip(pts, pts[1:]):
+            for first, second in zip(points, points[1:]):
                 painter.drawLine(
                     round(ox + first[0] * draw_w), round(oy + first[1] * draw_h),
                     round(ox + second[0] * draw_w), round(oy + second[1] * draw_h)
                 )
+
+    def draw_mask_cache(self):
+        self.mask_cache = QImage(self.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        self.mask_cache.fill(Qt.GlobalColor.transparent)
+        if self.mask_source.isNull():
+            return
+        ox, oy, draw_w, draw_h = self.map_rect()
+        painter = QPainter(self.mask_cache)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        target = QRectF(ox, oy, draw_w, draw_h)
+        painter.drawPixmap(target, self.mask_source, QRectF(self.mask_source.rect()))
+        painter.end()
+
+    def apply_land_mask(self, rect=None):
+        if self.mask_cache.isNull():
+            return
+        painter = QPainter(self.overlay)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+        if rect is not None:
+            painter.setClipRect(rect)
+        painter.drawImage(0, 0, self.mask_cache)
+        painter.end()
 
     def rebuild_overlay(self):
         self.overlay = QImage(self.size(), QImage.Format.Format_ARGB32_Premultiplied)
         self.overlay.fill(Qt.GlobalColor.transparent)
         painter = QPainter(self.overlay)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setClipPath(self.clip_cache)
         for stroke in self.strokes:
             self.stroke_to_overlay(painter, stroke)
         painter.end()
+        self.apply_land_mask()
 
     def ensure_cache(self, force=False):
         current = (self.width(), self.height())
         if force or self._cache_size != current or self.base_cache.isNull():
             self._cache_size = current
             self.draw_base_map()
-            self.clip_cache = self.country_clip_path()
+            self.draw_mask_cache()
             self.rebuild_overlay()
 
     def paintEvent(self, event):
         self.ensure_cache()
         painter = QPainter(self)
         painter.drawPixmap(0, 0, self.base_cache)
+        painter.setOpacity(self.OVERLAY_OPACITY)
         painter.drawImage(0, 0, self.overlay)
         painter.end()
 
@@ -1957,14 +2307,22 @@ class KoreaMapCanvas(QWidget):
                 self.active_stroke = {
                     "mode": self.tool,
                     "width": round(self.brush_px / max(1, self.map_rect()[2]), 6),
-                    "points": [pos]
+                    "points": [pos],
                 }
                 painter = QPainter(self.overlay)
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-                painter.setClipPath(self.clip_cache)
                 self.stroke_to_overlay(painter, self.active_stroke)
                 painter.end()
-                self.update()
+                radius = max(4, self.brush_px // 2 + 3)
+                ox, oy, draw_w, draw_h = self.map_rect()
+                rect = QRectF(
+                    pos[0] * draw_w + ox - radius,
+                    pos[1] * draw_h + oy - radius,
+                    radius * 2,
+                    radius * 2
+                ).toAlignedRect()
+                self.apply_land_mask(rect)
+                self.update(rect)
                 event.accept()
                 return
         super().mousePressEvent(event)
@@ -1974,21 +2332,28 @@ class KoreaMapCanvas(QWidget):
             pos = self.widget_to_norm(event.position())
             if pos is not None:
                 previous = self.active_stroke["points"][-1]
+                ox, oy, draw_w, draw_h = self.map_rect()
+                # Skip sub-pixel samples to keep event work and saved JSON compact.
+                dx = (pos[0] - previous[0]) * draw_w
+                dy = (pos[1] - previous[1]) * draw_h
+                if dx * dx + dy * dy < 4.0:
+                    event.accept()
+                    return
                 self.active_stroke["points"].append(pos)
                 painter = QPainter(self.overlay)
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-                painter.setClipPath(self.clip_cache)
-                self.stroke_to_overlay(painter, self.active_stroke,
-                                       previous=previous, current=pos)
+                self.stroke_to_overlay(
+                    painter, self.active_stroke, previous=previous, current=pos
+                )
                 painter.end()
-                ox, oy, dw, dh = self.map_rect()
                 radius = max(4, self.brush_px // 2 + 3)
                 rect = QRectF(
-                    min(previous[0], pos[0]) * dw + ox - radius,
-                    min(previous[1], pos[1]) * dh + oy - radius,
-                    abs(previous[0] - pos[0]) * dw + radius * 2,
-                    abs(previous[1] - pos[1]) * dh + radius * 2
+                    min(previous[0], pos[0]) * draw_w + ox - radius,
+                    min(previous[1], pos[1]) * draw_h + oy - radius,
+                    abs(previous[0] - pos[0]) * draw_w + radius * 2,
+                    abs(previous[1] - pos[1]) * draw_h + radius * 2
                 ).toAlignedRect()
+                self.apply_land_mask(rect)
                 self.update(rect)
                 event.accept()
                 return
@@ -2005,27 +2370,66 @@ class KoreaMapCanvas(QWidget):
         super().mouseReleaseEvent(event)
 
 
+
+
 class SettingsPage(QWidget):
     def __init__(self, save_path, parent=None):
         super().__init__(parent)
         self.save_path=Path(save_path)
-        outer=QVBoxLayout(self); outer.setContentsMargins(32,38,36,34); outer.setSpacing(16)
+        outer=QVBoxLayout(self); outer.setContentsMargins(26,28,28,24); outer.setSpacing(14)
         eyebrow=QLabel("LAID-BACK CHECKER  /  SETTINGS"); eyebrow.setObjectName("eyebrow")
         title=QLabel("SETTINGS"); title.setObjectName("moduleTitle")
         desc=QLabel("개인 데이터 백업과 복원, 프로그램 정보를 관리합니다."); desc.setObjectName("moduleDesc")
         outer.addWidget(eyebrow); outer.addWidget(title); outer.addWidget(desc)
-        panel=QFrame(); panel.setObjectName("gearPanel"); lay=QVBoxLayout(panel); lay.setContentsMargins(20,18,20,18); lay.setSpacing(12)
-        h=QLabel("개인 데이터 관리"); h.setObjectName("panelTitle"); lay.addWidget(h)
-        note=QLabel("장비 변경과 개인 기록은 자동으로 이 컴퓨터에 저장됩니다. 이 메뉴의 백업은 다른 PC로 옮기거나 재설치에 대비해 별도 파일로 보관하는 기능입니다.")
-        note.setWordWrap(True); note.setObjectName("mutedLabel"); lay.addWidget(note)
-        row=QHBoxLayout(); backup=QPushButton("데이터 백업"); restore=QPushButton("백업 복원")
-        delete=QPushButton("개인 데이터 삭제")
-        backup.setObjectName("primaryButton"); backup.clicked.connect(self.backup)
+        panel = QFrame()
+        panel.setObjectName("gearPanel")
+        lay = QVBoxLayout(panel)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(10)
+        h = QLabel("개인 데이터")
+        h.setObjectName("panelTitle")
+        lay.addWidget(h)
+        note = QLabel(
+            "장비와 개인 기록은 이 컴퓨터에 자동 저장됩니다. "
+            "백업 파일은 재설치나 다른 PC로 옮길 때 사용하세요."
+        )
+        note.setWordWrap(True)
+        note.setObjectName("mutedLabel")
+        lay.addWidget(note)
+        row = QHBoxLayout()
+        backup = QPushButton("데이터 백업")
+        restore = QPushButton("백업 복원")
+        backup.setObjectName("primaryButton")
+        backup.clicked.connect(self.backup)
         restore.clicked.connect(self.restore)
-        delete.setObjectName("dangerButton"); delete.clicked.connect(self.delete_data)
-        row.addWidget(backup); row.addWidget(restore); row.addWidget(delete); row.addStretch(1); lay.addLayout(row)
-        self.path_label=QLabel(f"저장 위치: {self.save_path}"); self.path_label.setWordWrap(True); self.path_label.setObjectName("mutedLabel"); lay.addWidget(self.path_label)
+        row.addWidget(backup)
+        row.addWidget(restore)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.path_label = QLabel(f"저장 위치  ·  {self.save_path}")
+        self.path_label.setWordWrap(True)
+        self.path_label.setObjectName("mutedLabel")
+        lay.addWidget(self.path_label)
         outer.addWidget(panel)
+
+        danger_panel = QFrame()
+        danger_panel.setObjectName("dangerPanel")
+        danger_layout = QHBoxLayout(danger_panel)
+        danger_layout.setContentsMargins(18, 14, 18, 14)
+        danger_text = QVBoxLayout()
+        danger_title = QLabel("개인 데이터 삭제")
+        danger_title.setObjectName("panelTitle")
+        danger_note = QLabel("장비, 개인 기록, 즐겨찾기, 저장된 세트와 지도 표시를 모두 삭제합니다.")
+        danger_note.setObjectName("mutedLabel")
+        danger_note.setWordWrap(True)
+        danger_text.addWidget(danger_title)
+        danger_text.addWidget(danger_note)
+        danger_layout.addLayout(danger_text, 1)
+        delete = QPushButton("전체 삭제")
+        delete.setObjectName("dangerButton")
+        delete.clicked.connect(self.delete_data)
+        danger_layout.addWidget(delete, alignment=Qt.AlignmentFlag.AlignVCenter)
+        outer.addWidget(danger_panel)
         about=QFrame(); about.setObjectName("gearPanel"); al=QVBoxLayout(about); al.setContentsMargins(20,18,20,18)
         ah=QLabel("프로그램 정보"); ah.setObjectName("panelTitle")
         al.addWidget(ah); al.addWidget(QLabel(f"{APP_NAME} {VERSION}"))
@@ -2160,18 +2564,28 @@ class MainWindow(QMainWindow):
         self.sidebar_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.sidebar.installEventFilter(self)
 
-        self.stack = QStackedWidget()
-        self.stack.setObjectName("contentStack")
-        self.stack.addWidget(self.make_home())
         save_dir = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
         self.save_path = save_dir / "my_save.json"
         save_dir.mkdir(parents=True, exist_ok=True)
-        self.stack.addWidget(WeatherCrosscheck(self.save_path))
-        self.stack.addWidget(GearManager(self.save_path))
-        self.stack.addWidget(ColdSimulator(self.save_path))
-        self.stack.addWidget(CondensationChecker())
-        self.stack.addWidget(RestrictionMap())
-        self.stack.addWidget(SettingsPage(self.save_path))
+
+        # Create only the home page at startup. Heavier modules (especially the map)
+        # are constructed when first opened, reducing launch time and idle memory.
+        self.stack = QStackedWidget()
+        self.stack.setObjectName("contentStack")
+        self.stack.addWidget(self.make_home())
+        self.pages = {0: self.stack.widget(0)}
+        self.page_factories = {
+            1: lambda: WeatherCrosscheck(self.save_path),
+            2: lambda: GearManager(self.save_path),
+            3: lambda: ColdSimulator(self.save_path),
+            4: lambda: CondensationChecker(),
+            5: lambda: RestrictionMap(),
+            6: lambda: SettingsPage(self.save_path),
+        }
+        for _ in range(1, len(NAV_ITEMS)):
+            placeholder = QWidget()
+            placeholder.setObjectName("pagePlaceholder")
+            self.stack.addWidget(placeholder)
 
         # Sidebar occupies its own layout column. Expanding it pushes the page,
         # instead of covering the left edge of the page content.
@@ -2207,11 +2621,20 @@ class MainWindow(QMainWindow):
         self.sidebar_anim.start()
 
     def change_page(self, index):
+        # Lazy construction prevents unused pages from consuming startup time and RAM.
+        if index not in self.pages and index in self.page_factories:
+            placeholder = self.stack.widget(index)
+            page = self.page_factories[index]()
+            self.stack.removeWidget(placeholder)
+            placeholder.deleteLater()
+            self.stack.insertWidget(index, page)
+            self.pages[index] = page
         self.current_index = index
         self.stack.setCurrentIndex(index)
         for i, btn in enumerate(self.nav_buttons):
             btn.setProperty("active", i == index)
-            btn.style().unpolish(btn); btn.style().polish(btn)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
 
     def make_home(self):
         page = MountainBackground()
@@ -2241,6 +2664,21 @@ class MainWindow(QMainWindow):
         sub = QLabel("A simple toolkit for campers and backpackers.")
         sub.setObjectName("heroSub")
         hero.addWidget(sub)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        for label, index, primary in (
+            ("장비 관리", 2, True),
+            ("혹한기 분석", 3, False),
+            ("날씨 확인", 1, False),
+        ):
+            action = QPushButton(label)
+            action.setObjectName("primaryButton" if primary else "secondaryButton")
+            action.clicked.connect(lambda checked=False, page=index: self.change_page(page))
+            actions.addWidget(action)
+        actions.addStretch(1)
+        hero.addSpacing(10)
+        hero.addLayout(actions)
         layout.addLayout(hero)
         layout.addStretch(3)
 
@@ -2280,48 +2718,225 @@ class MainWindow(QMainWindow):
 
     def stylesheet(self):
         return """
-        QWidget { color: #e8e7df; font-family: 'Malgun Gothic'; }
-        QWidget#base, QStackedWidget, QWidget#modulePage { background: #171b17; }
-        QFrame#sidebar { background: #111511; border-right: 1px solid #30372e; }
-        QLabel#sideLogo { color: #a4ad8b; font-size: 27px; font-weight: 300; }
-        QPushButton#navButton {
-            color: #92988b; background: transparent; border: 0; border-radius: 8px;
-            text-align: left; padding-left: 12px; font-size: 13px;
+        QWidget {
+            color: #e8e9e1;
+            font-family: 'Malgun Gothic', 'Segoe UI';
+            font-size: 13px;
+            background: transparent;
         }
-        QPushButton#navButton:hover { background: #252d24; color: #f0eee5; }
+        QWidget#base, QStackedWidget, QWidget#modulePage, QWidget#pagePlaceholder {
+            background: #171b17;
+        }
+        QFrame#sidebar {
+            background: #111511;
+            border-right: 1px solid #2d352d;
+        }
+        QLabel#sideLogo {
+            color: #a4ad8b;
+            font-size: 27px;
+            font-weight: 300;
+        }
+        QPushButton#navButton {
+            color: #92998e;
+            background: transparent;
+            border: 0;
+            border-radius: 9px;
+            text-align: left;
+            padding: 0 12px;
+            font-size: 13px;
+        }
+        QPushButton#navButton:hover {
+            background: #222a22;
+            color: #f0eee5;
+        }
         QPushButton#navButton[active="true"] {
-            background: #303b2c; color: #dce4ca; border-left: 3px solid #89986a;
+            background: #2b3529;
+            color: #e4ead7;
+            border-left: 3px solid #87986a;
         }
         QLabel#sideVersion { color: #697164; font-size: 10px; }
-        QLabel#brand { color: #e8e7df; font-family: 'Segoe Script'; font-size: 27px; }
-        QLabel#versionTag { color: #9ba48c; font-size: 10px; letter-spacing: 2px; }
-        QLabel#tentMark { color: #a2ae82; font-size: 58px; }
-        QLabel#heroHeading { color: #f0eee5; font-size: 36px; font-weight: 600; line-height: 1.4; }
+        QLabel#brand {
+            color: #e8e7df;
+            font-family: 'Segoe UI', 'Malgun Gothic';
+            font-size: 25px;
+            font-weight: 600;
+        }
+        QLabel#versionTag { color: #9ba48c; font-size: 10px; letter-spacing: 1px; }
+        QLabel#tentMark { color: #a2ae82; font-size: 54px; }
+        QLabel#heroHeading {
+            color: #f0eee5;
+            font-size: 34px;
+            font-weight: 600;
+            line-height: 1.35;
+        }
         QLabel#heroSub { color: #a6aa9e; font-size: 13px; }
         QLabel#footerNote { color: #858d7e; font-size: 11px; }
-        QLabel#eyebrow { color: #84906e; font-size: 10px; letter-spacing: 2px; }
-        QLabel#moduleTitle { color: #eeeDE5; font-size: 27px; font-weight: 600; }
-        QLabel#moduleDesc { color: #a6aa9e; font-size: 14px; }
+        QLabel#eyebrow { color: #84906e; font-size: 10px; letter-spacing: 1.5px; }
+        QLabel#moduleTitle { color: #eeeDE5; font-size: 25px; font-weight: 600; }
+        QLabel#moduleDesc { color: #a6aa9e; font-size: 13px; }
+        QLabel#dialogTitle { color: #f0eee5; font-size: 21px; font-weight: 600; }
+        QLabel#fieldLabel { color: #c5ccbd; font-size: 11px; font-weight: 600; }
         QFrame#separator { color: #343b32; }
         QLabel#moduleHint { color: #81897b; font-size: 12px; }
-        QFrame#gearPanel { background: #202620; border: 1px solid #343d32; border-radius: 12px; }
-        QFrame#gearRow { background: #252d25; border: 1px solid #303a30; border-radius: 7px; }
-        QFrame#totalBox { background: #303b2c; border: 1px solid #485640; border-radius: 8px; }
-        QLabel#panelTitle { color: #e9e9df; font-size: 15px; font-weight: 600; }
-        QLabel#detailTitle { color: #f0eee5; font-size: 21px; font-weight: 600; }
-        QLabel#detailValue { color: #b9c69d; font-size: 18px; font-weight: 600; }
+
+        QFrame#gearPanel, QFrame#dialogSection {
+            background: #1e251f;
+            border: 1px solid #303a30;
+            border-radius: 13px;
+        }
+        QFrame#subtleSection {
+            background: #19201a;
+            border: 1px solid #2c362c;
+            border-radius: 10px;
+        }
+        QFrame#gearRow {
+            background: #222a23;
+            border: 1px solid #2e382f;
+            border-radius: 9px;
+        }
+        QFrame#gearRow[selected="true"] {
+            background: #2b372a;
+            border: 1px solid #71845a;
+        }
+        QFrame#totalBox {
+            background: #2b3529;
+            border: 1px solid #3d4b38;
+            border-radius: 10px;
+        }
+        QLabel#panelTitle { color: #e9e9df; font-size: 14px; font-weight: 600; }
+        QLabel#detailTitle { color: #f0eee5; font-size: 20px; font-weight: 600; }
+        QLabel#detailValue { color: #c4d2a9; font-size: 17px; font-weight: 600; }
         QLabel#mutedLabel { color: #9aa392; font-size: 11px; }
         QLabel#totalValue { color: #e4ebd4; font-size: 15px; font-weight: 600; }
-        QPushButton#gearNameButton { color: #e7e8df; background: transparent; border: 0; text-align: left; padding: 6px; }
+        QLabel#categoryTag {
+            color: #b7c39f;
+            background: #303d2c;
+            border-radius: 6px;
+            padding: 3px 7px;
+            font-size: 10px;
+        }
+        QLabel#volumePreview {
+            color: #cad8b3;
+            background: #293629;
+            border: 1px solid #3a4936;
+            border-radius: 8px;
+            padding: 10px 12px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        QPushButton#gearNameButton {
+            color: #e7e8df;
+            background: transparent;
+            border: 0;
+            text-align: left;
+            padding: 7px 6px;
+        }
         QPushButton#gearNameButton:hover { color: #c2d19f; }
-        QPushButton#primaryButton { color: #f0eee5; background: #596b46; border: 1px solid #71865a; border-radius: 7px; padding: 9px 15px; }
+
+        QPushButton {
+            color: #dfe3d9;
+            background: #283128;
+            border: 1px solid #3a4539;
+            border-radius: 8px;
+            padding: 8px 13px;
+            min-height: 18px;
+        }
+        QPushButton:hover { background: #313d30; border-color: #59694c; }
+        QPushButton:pressed { background: #222a22; }
+        QPushButton:disabled { color: #626b60; background: #202620; border-color: #2b332b; }
+        QPushButton#primaryButton {
+            color: #f2f2e9;
+            background: #596b46;
+            border: 1px solid #71865a;
+            border-radius: 8px;
+            padding: 9px 16px;
+            font-weight: 600;
+        }
         QPushButton#primaryButton:hover { background: #687d51; }
-        QPushButton#dangerButton { color: #f5e8e5; background: #713b36; border: 1px solid #96534b; border-radius: 7px; padding: 9px 15px; }
+        QPushButton#secondaryButton { background: #252d26; border-color: #394439; }
+        QPushButton#secondaryButton:hover { background: #303a2f; }
+        QPushButton#dangerButton {
+            color: #f5e8e5;
+            background: #713b36;
+            border: 1px solid #96534b;
+            border-radius: 8px;
+            padding: 9px 15px;
+        }
         QPushButton#dangerButton:hover { background: #884840; }
-        QDialog { background: #202620; }
-        QLineEdit, QComboBox, QDoubleSpinBox, QTextEdit { background: #141914; color: #e8e7df; border: 1px solid #465142; border-radius: 5px; padding: 6px; }
-        QCheckBox { spacing: 8px; }
+        QPushButton#linkButton {
+            color: #bbc8aa;
+            background: transparent;
+            border: 0;
+            text-align: left;
+            padding: 5px 2px;
+        }
+        QPushButton#linkButton:hover { color: #e2e9d8; }
+
+        QToolButton#sectionToggle {
+            color: #c6d1b9;
+            background: transparent;
+            border: 0;
+            text-align: left;
+            padding: 6px 2px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        QToolButton#sectionToggle:hover { color: #eff3e7; }
+
+        QFrame#dangerPanel {
+            background: #251d1b;
+            border: 1px solid #55332f;
+            border-radius: 12px;
+        }
+        QDialog { background: #171d18; }
+        QLineEdit, QComboBox, QDoubleSpinBox, QTextEdit, QDateEdit {
+            background: #141a15;
+            color: #e8e9e1;
+            border: 1px solid #394638;
+            border-radius: 8px;
+            padding: 8px 10px;
+            selection-background-color: #536745;
+            selection-color: #ffffff;
+        }
+        QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus,
+        QTextEdit:focus, QDateEdit:focus {
+            border: 1px solid #82966a;
+            background: #171e18;
+        }
+        QComboBox::drop-down, QDateEdit::drop-down {
+            border: 0;
+            width: 25px;
+        }
+        QCheckBox { spacing: 8px; color: #cbd1c5; }
+        QCheckBox::indicator { width: 16px; height: 16px; }
+        QScrollArea { border: 0; background: transparent; }
+        QSplitter::handle { background: #171d18; }
+        QTableWidget {
+            background: #1b211c;
+            color: #e5e8de;
+            border: 1px solid #354036;
+            border-radius: 10px;
+            selection-background-color: #394a38;
+            gridline-color: transparent;
+        }
+        QHeaderView::section {
+            background: #283229;
+            color: #bfc9b8;
+            padding: 9px 7px;
+            border: 0;
+            border-bottom: 1px solid #455044;
+            font-size: 11px;
+            font-weight: 600;
+        }
+        QTableWidget::item { padding: 7px 6px; border-bottom: 1px solid #303a31; }
+        QToolTip {
+            color: #f0eee5;
+            background: #252d25;
+            border: 1px solid #59664f;
+            padding: 5px 7px;
+        }
         """
+
 
 def main():
     app = QApplication(sys.argv)
