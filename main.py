@@ -7,15 +7,15 @@ import shutil
 from pathlib import Path
 from datetime import datetime
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, Property, QStandardPaths, Signal
-from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPolygonF, QFont, QDesktopServices, QIcon, QPixmap, QImage, QPen
+from PySide6.QtGui import QPainter, QColor, QFont, QDesktopServices, QIcon, QPixmap, QImage, QPen
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QToolButton,
     QVBoxLayout, QHBoxLayout, QGridLayout, QStackedWidget, QSizePolicy,
     QDialog, QLineEdit, QComboBox, QDoubleSpinBox, QTextEdit, QFormLayout,
     QCheckBox, QMessageBox, QFileDialog, QScrollArea, QSplitter, QTableWidget,
-    QTableWidgetItem, QHeaderView, QDialogButtonBox, QInputDialog, QDateEdit
+    QTableWidgetItem, QHeaderView, QDialogButtonBox, QInputDialog, QDateEdit, QLayout
 )
-from PySide6.QtCore import QPointF, QUrl, QDate, QRectF
+from PySide6.QtCore import QUrl, QDate, QRectF
 
 APP_NAME = "Laid-back Checker"
 VERSION = "v0.1.2"
@@ -29,43 +29,16 @@ def resource_path(relative_path):
 def app_icon():
     return QIcon(str(resource_path("assets/app_icon.png")))
 
+# (icon, label, stacked-page index). Home is intentionally accessed only by the logo.
 NAV_ITEMS = [
-    ("⌂", "홈"),
-    ("◷", "날씨 교차분석"),
-    ("▤", "장비 관리"),
-    ("❄", "혹한기 시뮬레이터"),
-    ("◌", "결로 계산기"),
-    ("⌖", "야영 제한 지도"),
-    ("⚙", "설정"),
+    ("◷", "날씨 교차분석", 1),
+    ("▤", "장비 관리", 2),
+    ("❄", "혹한기 시뮬레이터", 3),
+    ("◌", "결로 계산기", 4),
+    ("⌖", "야영 제한 지도", 5),
+    ("▧", "캠핑 가이드", 6),
+    ("⚙", "설정", 7),
 ]
-
-class MountainBackground(QWidget):
-    """Minimal vector mountain backdrop; no external image dependency."""
-    def __init__(self):
-        super().__init__()
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        grad = QLinearGradient(0, 0, 0, self.height())
-        grad.setColorAt(0, QColor("#202520"))
-        grad.setColorAt(1, QColor("#111411"))
-        p.fillRect(self.rect(), grad)
-        w, h = self.width(), self.height()
-        back = QPolygonF([
-            QPointF(w*.34,h*.55), QPointF(w*.48,h*.27), QPointF(w*.58,h*.46),
-            QPointF(w*.70,h*.18), QPointF(w*.91,h*.55), QPointF(w,h*.68),
-            QPointF(w,h), QPointF(0,h), QPointF(0,h*.73)
-        ])
-        p.setBrush(QColor("#293329")); p.setPen(Qt.PenStyle.NoPen); p.drawPolygon(back)
-        front = QPolygonF([
-            QPointF(0,h*.78), QPointF(w*.22,h*.53), QPointF(w*.37,h*.69),
-            QPointF(w*.55,h*.48), QPointF(w*.74,h*.72), QPointF(w,h*.56),
-            QPointF(w,h), QPointF(0,h)
-        ])
-        p.setBrush(QColor("#1d261e")); p.drawPolygon(front)
-        p.end()
 
 class NavButton(QPushButton):
     def __init__(self, icon, label, index, callback):
@@ -75,7 +48,7 @@ class NavButton(QPushButton):
         self.index = index
         self.expanded = False
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(46)
+        self.setFixedHeight(48)
         self.setObjectName("navButton")
         self.setToolTip(label)
         self.clicked.connect(lambda: callback(index))
@@ -105,8 +78,8 @@ class GearDialog(QDialog):
     def __init__(self, item=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("장비 정보")
-        self.setMinimumSize(460, 500)
-        self.resize(540, 650)
+        self.setMinimumSize(500, 540)
+        self.resize(600, 680)
         self.item = dict(item or {})
         self.field_values = dict(self.item)
         self.detail_fields = {}
@@ -128,11 +101,18 @@ class GearDialog(QDialog):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll.setMinimumHeight(300)
         content = QWidget()
+        content.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(2, 2, 8, 2)
+        content_layout.setContentsMargins(2, 2, 8, 8)
         content_layout.setSpacing(12)
+        content_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         scroll.setWidget(content)
+        self.scroll_area = scroll
+        self.scroll_content = content
+        self.content_layout = content_layout
         outer.addWidget(scroll, 1)
 
         basic = QFrame()
@@ -289,13 +269,26 @@ class GearDialog(QDialog):
         grid.addWidget(label, row * 2, column)
         grid.addWidget(widget, row * 2 + 1, column)
 
+    def _refresh_scroll_extent(self):
+        # Recalculate the scrollable content after disclosure sections expand/collapse.
+        self.content_layout.activate()
+        self.scroll_content.adjustSize()
+        self.scroll_content.updateGeometry()
+        self.scroll_area.widget().updateGeometry()
+        self.scroll_area.verticalScrollBar().setValue(
+            min(self.scroll_area.verticalScrollBar().value(),
+                self.scroll_area.verticalScrollBar().maximum())
+        )
+
     def _toggle_detail(self, checked):
         self.detail_body.setVisible(checked)
         self.detail_toggle.setArrowType(Qt.ArrowType.DownArrow if checked else Qt.ArrowType.RightArrow)
+        self._refresh_scroll_extent()
 
     def _toggle_pack(self, checked):
         self.pack_body.setVisible(checked)
         self.pack_toggle.setArrowType(Qt.ArrowType.DownArrow if checked else Qt.ArrowType.RightArrow)
+        self._refresh_scroll_extent()
 
     def rebuild_fields(self, category):
         for key, widget in self.detail_fields.items():
@@ -339,6 +332,7 @@ class GearDialog(QDialog):
         self.detail_toggle.setVisible(bool(defs))
         self.detail_body.setVisible(bool(defs) and self.detail_toggle.isChecked())
         self.updateGeometry()
+        self._refresh_scroll_extent()
 
     def update_pack_dimensions(self, *_):
         shape = self.pack_shape.currentText()
@@ -372,6 +366,8 @@ class GearDialog(QDialog):
                 label.setVisible(False)
                 widget.setVisible(False)
         self.update_volume_preview()
+        if hasattr(self, "scroll_content"):
+            self._refresh_scroll_extent()
 
     def update_volume_preview(self, *_):
         length = self.pack_widgets["pack_length_cm"][1].value()
@@ -426,15 +422,19 @@ class GearManager(QWidget):
         subtitle.setObjectName("moduleDesc")
         titles.addWidget(eyebrow); titles.addWidget(title); titles.addWidget(subtitle)
         header.addLayout(titles); header.addStretch(1)
-        self.save_set_btn = QPushButton("세트 저장하기")
+        self.save_set_btn = QPushButton("세트 저장")
         self.load_set_btn = QPushButton("세트 불러오기")
+        self.delete_set_btn = QPushButton("세트 삭제")
+        self.delete_set_btn.setObjectName("dangerButton")
         self.save_set_btn.clicked.connect(self.save_gear_set)
         self.load_set_btn.clicked.connect(self.load_gear_set)
+        self.delete_set_btn.clicked.connect(self.delete_gear_set)
         add_btn = QPushButton("+ 장비 추가")
         add_btn.setObjectName("primaryButton")
         add_btn.clicked.connect(self.add_item)
         header.addWidget(self.save_set_btn, alignment=Qt.AlignmentFlag.AlignBottom)
         header.addWidget(self.load_set_btn, alignment=Qt.AlignmentFlag.AlignBottom)
+        header.addWidget(self.delete_set_btn, alignment=Qt.AlignmentFlag.AlignBottom)
         header.addWidget(add_btn, alignment=Qt.AlignmentFlag.AlignBottom)
         outer.addLayout(header)
 
@@ -573,9 +573,13 @@ class GearManager(QWidget):
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(8, 5, 8, 5)
             check = QCheckBox()
+            check.setFixedSize(24, 24)
+            check.setStyleSheet("QCheckBox { spacing: 0; padding: 0; margin: 0; }")
             check.setChecked(bool(item.get("packed", False)))
             check.stateChanged.connect(lambda state, idx=i: self.toggle_packed(idx, state))
-            row_layout.addWidget(check)
+            row_layout.addWidget(
+                check, 0, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
+            )
             name_btn = QPushButton(item.get("name", "이름 없는 장비"))
             name_btn.setObjectName("gearNameButton")
             name_btn.setToolTip("상세 정보 보기")
@@ -645,6 +649,49 @@ class GearManager(QWidget):
             QMessageBox.information(self, "저장 완료", f'"{name}" 장비 세트를 저장했습니다.')
         except Exception as e:
             QMessageBox.critical(self, "저장 실패", str(e))
+
+    def delete_gear_set(self):
+        folder = self.gear_sets_dir()
+        files = sorted(folder.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True)
+        if not files:
+            QMessageBox.information(self, "삭제할 세트 없음", "저장된 장비 세트가 없습니다.")
+            return
+
+        names = []
+        mapping = {}
+        for file in files:
+            try:
+                payload = json.loads(file.read_text(encoding="utf-8"))
+                name = str(payload.get("name") or file.stem)
+            except Exception:
+                name = file.stem
+            display = name
+            suffix = 2
+            while display in mapping:
+                display = f"{name} ({suffix})"
+                suffix += 1
+            names.append(display)
+            mapping[display] = file
+
+        selected, ok = QInputDialog.getItem(
+            self, "장비 세트 삭제", "삭제할 세트를 선택하세요:", names, 0, False
+        )
+        if not ok or not selected:
+            return
+
+        answer = QMessageBox.question(
+            self, "세트 삭제 확인",
+            f'"{selected}" 세트를 삭제할까요?\\n현재 장비 목록은 변경되지 않습니다.',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            mapping[selected].unlink()
+            QMessageBox.information(self, "삭제 완료", f'"{selected}" 세트를 삭제했습니다.')
+        except Exception as e:
+            QMessageBox.critical(self, "삭제 실패", str(e))
 
     def load_gear_set(self):
         folder = self.gear_sets_dir()
@@ -1613,7 +1660,7 @@ class CondensationChecker(QWidget):
 
 
 class WeatherCrosscheck(QWidget):
-    """Hourly forecast comparison using separately selected Open-Meteo model runs."""
+    """Hourly triple-check comparison across ECMWF, NOAA and DWD forecast models."""
     LOCATIONS = [
         ("선자령",37.721,128.735,1157,"백패킹 야영지"),
         ("육백마지기",37.458,128.469,1200,"백패킹 야영지"),
@@ -1647,7 +1694,6 @@ class WeatherCrosscheck(QWidget):
         self.save_path = Path(save_path) if save_path else None
         self.favorites = set()
         self.worker = None
-        self.rain_mode = False
         self.load_favorites()
         outer=QVBoxLayout(self); outer.setContentsMargins(26,26,28,24); outer.setSpacing(10)
         head=QHBoxLayout()
@@ -1682,23 +1728,16 @@ class WeatherCrosscheck(QWidget):
         self.fav = QPushButton("☆ 즐겨찾기")
         self.fav.setObjectName("secondaryButton")
 
-        self.rain = QPushButton("강수 비교")
-        self.rain.setObjectName("secondaryButton")
-        self.model_pick = QComboBox()
-        self.model_pick.addItem("유럽 · ECMWF", "ECMWF IFS")
-        self.model_pick.addItem("미국 · NOAA", "NOAA GFS")
-        self.model_pick.addItem("독일 · DWD", "DWD ICON")
-        self.model_pick.setMinimumWidth(140)
-        self.model_pick.setToolTip("표시할 예보 모델을 선택합니다.")
+        self.triple_btn = QPushButton("트리플 체킹")
+        self.triple_btn.setObjectName("secondaryButton")
+        self.triple_btn.setToolTip("이미 불러온 유럽·미국·독일 3개 모델의 예보를 한 화면에서 비교합니다.")
         self.cached_results = None
         self.cached_indexes = None
         self.cached_times = None
         self.cached_requested_name = ""
         self.cached_start = None
         self.cached_end = None
-        self.model_pick.currentIndexChanged.connect(self.render_cached_forecast)
-        self.rain.setToolTip("세 예보 모델의 시간별 강수확률과 강수량을 비교합니다.")
-        self.rain.clicked.connect(self.load_rain_crosscheck)
+        self.triple_btn.clicked.connect(self.load_triple_check)
         self.fetch = QPushButton("예보 불러오기")
         self.fetch.setObjectName("primaryButton")
         self.fetch.clicked.connect(self.load_forecast)
@@ -1714,9 +1753,8 @@ class WeatherCrosscheck(QWidget):
 
         row2 = QHBoxLayout()
         row2.setSpacing(8)
-        row2.addWidget(QLabel("표시 모델"))
-        row2.addWidget(self.model_pick)
-        row2.addWidget(self.rain)
+        row2.addWidget(QLabel("비교 방식"))
+        row2.addWidget(self.triple_btn)
         row2.addStretch(1)
         row2.addWidget(self.fetch)
         control_layout.addLayout(row2)
@@ -1724,13 +1762,8 @@ class WeatherCrosscheck(QWidget):
 
         self.status=QLabel("장소를 선택하고 예보 불러오기를 눌러주세요.")
         self.status.setObjectName("mutedLabel"); outer.addWidget(self.status)
-        self.model_strip=QWidget()
-        self.model_strip_layout=QHBoxLayout(self.model_strip)
-        self.model_strip_layout.setContentsMargins(0,0,0,0)
-        self.model_strip_layout.setSpacing(8)
-        outer.addWidget(self.model_strip)
-        self.table=QTableWidget(0,8)
-        self.table.setHorizontalHeaderLabels(["시간","기온","풍속","돌풍","강수확률","강수량","습도","적설"])
+        self.table=QTableWidget(0,9)
+        self.table.setHorizontalHeaderLabels(["시간","날씨","기온","풍속","돌풍","강수확률","강수량","습도","적설"])
         header_view = self.table.horizontalHeader()
         header_view.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header_view.setDefaultSectionSize(112)
@@ -1754,10 +1787,12 @@ class WeatherCrosscheck(QWidget):
         self.fav.clicked.connect(self.toggle_favorite)
         self.update_favorite_button()
 
-    def load_rain_crosscheck(self):
-        # Dedicated view of hourly precipitation probability and amount.
-        self.rain_mode = True
-        self._start_forecast()
+    def load_triple_check(self):
+        # This only changes the view; it reuses the three model responses already fetched.
+        if not self.cached_results:
+            self.status.setText("먼저 '예보 불러오기'를 눌러 세 모델의 자료를 가져와 주세요.")
+            return
+        self.render_cached_forecast()
 
     def load_favorites(self):
         if not self.save_path:
@@ -1797,7 +1832,6 @@ class WeatherCrosscheck(QWidget):
         self.update_favorite_button()
 
     def load_forecast(self):
-        self.rain_mode = False
         self._start_forecast()
 
     def _start_forecast(self):
@@ -1819,7 +1853,7 @@ class WeatherCrosscheck(QWidget):
                 for label,model in self.MODELS:
                     params={
                         "latitude":lat,"longitude":lon,"elevation":alt,
-                        "hourly":"temperature_2m,wind_speed_10m,wind_gusts_10m,precipitation_probability,precipitation,relative_humidity_2m,snowfall",
+                        "hourly":"temperature_2m,wind_speed_10m,wind_gusts_10m,precipitation_probability,precipitation,relative_humidity_2m,snowfall,weather_code",
                         "forecast_days":16,"timezone":"Asia/Seoul","wind_speed_unit":"ms",
                         "models":model
                     }
@@ -1862,100 +1896,165 @@ class WeatherCrosscheck(QWidget):
             return
         self.cached_results, self.cached_indexes, self.cached_times = valid_results, model_indexes, stamps
         self.cached_requested_name, self.cached_start, self.cached_end = requested_name, start, end
-        available = list(valid_results)
-        selected = self.model_pick.currentData()
-        if selected not in available:
-            self.model_pick.blockSignals(True)
-            self.model_pick.setCurrentIndex(next((i for i in range(self.model_pick.count())
-                                                  if self.model_pick.itemData(i) in available), 0))
-            self.model_pick.blockSignals(False)
         self.render_cached_forecast()
+
+    def _weather_summary(self, stamp):
+        """Return one compact weather label using the available model codes."""
+        model_categories = []
+        priority = {"맑음": 0, "흐림": 1, "비": 2, "눈": 3, "천둥": 4}
+        icons = {"맑음": "☀", "흐림": "☁", "비": "☂", "눈": "❄", "천둥": "⚡"}
+        snow_codes = {71, 73, 75, 77, 85, 86}
+        rain_codes = {51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82}
+        thunder_codes = {95, 96, 97, 99}
+
+        for model, data in self.cached_results.items():
+            hourly = data.get("hourly", {})
+            idx = self.cached_indexes.get(model, {}).get(stamp)
+            if idx is None:
+                continue
+
+            def value(key):
+                values = hourly.get(key, [])
+                return values[idx] if isinstance(values, list) and idx < len(values) else None
+
+            code = value("weather_code")
+            snow = value("snowfall")
+            amount = value("precipitation")
+            probability = value("precipitation_probability")
+            category = None
+
+            if isinstance(code, (int, float)):
+                code = int(code)
+                if code in thunder_codes:
+                    category = "천둥"
+                elif code in snow_codes or (isinstance(snow, (int, float)) and snow > 0):
+                    category = "눈"
+                elif code in rain_codes:
+                    category = "비"
+                elif code in (0, 1):
+                    category = "맑음"
+                elif code in (2, 3, 45, 48):
+                    category = "흐림"
+
+            if category is None:
+                if isinstance(snow, (int, float)) and snow > 0:
+                    category = "눈"
+                elif isinstance(amount, (int, float)) and amount > 0:
+                    category = "비"
+                elif isinstance(probability, (int, float)) and probability >= 60:
+                    category = "비"
+            if category:
+                model_categories.append(category)
+
+        if not model_categories:
+            category = "흐림"
+        else:
+            counts = {}
+            for category_item in model_categories:
+                counts[category_item] = counts.get(category_item, 0) + 1
+            category = max(counts, key=lambda name: (counts[name], priority.get(name, 0)))
+        return f"{icons[category]} {category}"
 
     def render_cached_forecast(self, *_):
         if not self.cached_results or not self.cached_times:
             return
+
         from datetime import datetime
         results, indexes, stamps = self.cached_results, self.cached_indexes, self.cached_times
-        countries = {"ECMWF IFS": "유럽 예보", "NOAA GFS": "미국 예보", "DWD ICON": "독일 예보"}
-        all_fields = [
-            ("temperature_2m", "기온", "°C"), ("wind_speed_10m", "풍속", "m/s"),
-            ("wind_gusts_10m", "돌풍", "m/s"), ("precipitation_probability", "강수확률", "%"),
-            ("precipitation", "강수량", "mm"), ("relative_humidity_2m", "습도", "%"),
-            ("snowfall", "적설", "cm")]
-        if self.rain_mode:
-            models = list(results)
-            fields = [("precipitation_probability", "강수확률", "%"), ("precipitation", "강수량", "mm")]
-            headers = ["시간"]
-            short_names = {"ECMWF IFS": "ECMWF", "NOAA GFS": "NOAA", "DWD ICON": "DWD"}
-            for model in models:
-                short = short_names.get(model, model)
-                headers.extend([f"{short} 확률(%)", f"{short} 강수량(mm)"])
-            headers.extend(["평균 확률(%)", "평균 강수량(mm)"])
-            self.model_pick.setEnabled(False)
-        else:
-            model = self.model_pick.currentData()
-            if model not in results:
-                model = next(iter(results))
-            models, fields = [model], all_fields
-            headers = ["시간"] + [f"{label} ({unit})" for key, label, unit in fields]
-            self.model_pick.setEnabled(True)
+        model_order = ["ECMWF IFS", "NOAA GFS", "DWD ICON"]
+        models = model_order
+        model_labels = {"ECMWF IFS": "ECMWF", "NOAA GFS": "NOAA", "DWD ICON": "DWD"}
+        fields = [
+            ("temperature_2m", "기온", "°C"),
+            ("wind_speed_10m", "풍속", "m/s"),
+            ("wind_gusts_10m", "돌풍", "m/s"),
+            ("precipitation_probability", "강수확률", "%"),
+            ("precipitation", "강수량", "mm"),
+            ("relative_humidity_2m", "습도", "%"),
+            ("snowfall", "적설", "cm"),
+        ]
+        headers = ["시간", "날씨"] + [f"{label} ({unit})" for _, label, unit in fields]
+        self.table.setUpdatesEnabled(False)
         self.table.clear()
         self.table.setColumnCount(len(headers))
         self.table.setHorizontalHeaderLabels(headers)
         self.table.setRowCount(len(stamps))
+
         for row, stamp in enumerate(stamps):
             dt = datetime.fromisoformat(stamp)
             self.table.setItem(row, 0, QTableWidgetItem(dt.strftime("%m/%d  %H:%M")))
-            probs, amounts = [], []
-            for col, model in enumerate(models):
-                hourly, idx = results[model].get("hourly", {}), indexes[model].get(stamp)
-                for j, (key, label, unit) in enumerate(fields):
+            weather_item = QTableWidgetItem(self._weather_summary(stamp))
+            weather_item.setToolTip("유럽·미국·독일 모델의 날씨 코드를 종합한 대표 표시입니다.")
+            self.table.setItem(row, 1, weather_item)
+
+            for col, (key, label, unit) in enumerate(fields, start=2):
+                lines = []
+                raw_values = []
+                for model in models:
+                    hourly = results.get(model, {}).get("hourly", {})
+                    idx = indexes.get(model, {}).get(stamp)
                     values = hourly.get(key, [])
-                    value = values[idx] if isinstance(values, list) and idx is not None and idx < len(values) else None
-                    if key == "precipitation_probability" and isinstance(value, (int, float)): probs.append(value)
-                    if key == "precipitation" and isinstance(value, (int, float)): amounts.append(value)
-                    self.table.setItem(row, 1 + col * len(fields) + j,
-                                       QTableWidgetItem(f"{value:.1f}" if isinstance(value, (int, float)) else "—"))
-            if self.rain_mode:
-                self.table.setItem(row, len(headers)-2, QTableWidgetItem("—" if not probs else f"{sum(probs)/len(probs):.1f}"))
-                self.table.setItem(row, len(headers)-1, QTableWidgetItem("—" if not amounts else f"{sum(amounts)/len(amounts):.2f}"))
+                    value = (
+                        values[idx]
+                        if isinstance(values, list) and idx is not None and idx < len(values)
+                        else None
+                    )
+                    raw_values.append(value)
+                    if isinstance(value, (int, float)):
+                        rendered = f"{value:.2f}" if key == "precipitation" else f"{value:.1f}"
+                        lines.append(f"{model_labels.get(model, model)}  {rendered}")
+                    else:
+                        lines.append(f"{model_labels.get(model, model)}  —")
+
+                item = QTableWidgetItem("\\n".join(lines))
+                item.setToolTip(
+                    "\\n".join(
+                        f"{model}: {value if value is not None else '자료 없음'} {unit}"
+                        for model, value in zip(models, raw_values)
+                    )
+                )
+                item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter)
+                self.table.setItem(row, col, item)
+
+            self.table.setRowHeight(row, 76)
+
         header = self.table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        header.setMinimumSectionSize(105 if self.rain_mode else 92)
-        header.setDefaultSectionSize(126 if self.rain_mode else 112)
-        header.setStretchLastSection(False)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.setColumnWidth(0, 118)
+        self.table.setColumnWidth(1, 82)
+        self.table.verticalHeader().setVisible(False)
         self.table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
+        self.table.setVerticalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.table.setWordWrap(False)
         self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
-        self.table.setColumnWidth(0, 118 if self.rain_mode else 150)
-        if self.rain_mode:
-            for col in range(1, len(headers)):
-                self.table.setColumnWidth(col, 132)
-        self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(44)
-        self.table.setAlternatingRowColors(False)
+        self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(False)
         self.table.setStyleSheet("""
             QTableWidget#weatherTable { background:#1b211c; color:#e5e8de; border:1px solid #354036;
                 border-radius:12px; gridline-color:transparent; selection-background-color:#394a38; }
-            QHeaderView::section { background:#283229; color:#bfc9b8; padding:12px 8px;
+            QHeaderView::section { background:#283229; color:#bfc9b8; padding:11px 7px;
                 border:0; border-bottom:1px solid #455044; font-size:11px; font-weight:600; }
-            QTableWidget::item { padding:10px 9px; border-bottom:1px solid #303a31; }
+            QTableWidget::item { padding:7px 5px; border-bottom:1px solid #303a31; }
         """)
         for row in range(len(stamps)):
             for col in range(len(headers)):
                 item = self.table.item(row, col)
                 if item:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter)
-        if self.rain_mode:
-            self.status.setText(f"{self.cached_requested_name} · 3개 모델 강수 비교 · {self.cached_start:%Y-%m-%d} 04:00 ~ {self.cached_end:%m-%d} 04:00")
-            self.source.setText("각 모델의 시간별 강수확률·강수량을 개별 표시하고 응답 모델의 산술평균을 함께 표시합니다. 평균은 별도 예보가 아닙니다.")
-        else:
-            model = models[0]
-            self.status.setText(f"{self.cached_requested_name} · {countries.get(model, model)} 선택 · {self.cached_start:%Y-%m-%d} 04:00 ~ {self.cached_end:%m-%d} 04:00")
-            self.source.setText(f"현재 표시: {countries.get(model, model)} ({model}) · Open-Meteo 제공 · 시간별 예보 · CC BY 4.0")
 
+        self.table.setUpdatesEnabled(True)
+        self.status.setText(
+            f"{self.cached_requested_name} · 3개 모델 트리플 체킹 · "
+            f"{self.cached_start:%Y-%m-%d} 04:00 ~ {self.cached_end:%m-%d} 04:00"
+        )
+        self.source.setText(
+            "각 항목은 위에서부터 유럽 ECMWF · 미국 NOAA · 독일 DWD 예보입니다. "
+            "날씨 아이콘은 세 모델의 날씨 코드를 종합한 참고 표시입니다. "
+            "별도 강수 API를 호출하지 않고 동일한 예보 응답을 사용합니다. · Open-Meteo · CC BY 4.0"
+        )
 
 
 class RestrictionMap(QWidget):
@@ -2126,8 +2225,19 @@ class KoreaMapCanvas(QWidget):
         self.base_cache = QPixmap()
         self.overlay = QImage()
         self._cache_size = None
-        self.map_source = QPixmap(str(resource_path("assets/korea_map_base.png")))
-        self.mask_source = QPixmap(str(resource_path("assets/korea_map_mask.png")))
+        # Load through QImage and normalize to true-colour formats. Some Windows/Qt
+        # builds fail to display indexed-palette PNGs through QPixmap directly.
+        base_image = QImage(str(resource_path("assets/korea_map_base.png")))
+        mask_image = QImage(str(resource_path("assets/korea_map_mask.png")))
+        self.map_source = (
+            QPixmap.fromImage(base_image.convertToFormat(QImage.Format.Format_ARGB32))
+            if not base_image.isNull() else QPixmap()
+        )
+        self.mask_source = (
+            QPixmap.fromImage(mask_image.convertToFormat(QImage.Format.Format_ARGB32))
+            if not mask_image.isNull() else QPixmap()
+        )
+        self.map_load_ok = not self.map_source.isNull()
         self.mask_cache = QImage()
 
         app_dir = Path(QStandardPaths.writableLocation(
@@ -2210,6 +2320,13 @@ class KoreaMapCanvas(QWidget):
             ox, oy, draw_w, draw_h = self.map_rect()
             target = QRectF(ox, oy, draw_w, draw_h)
             painter.drawPixmap(target, self.map_source, QRectF(self.map_source.rect()))
+        else:
+            painter.setPen(QColor("#d7a18c"))
+            painter.setFont(QFont("Malgun Gothic", 11))
+            painter.drawText(
+                self.rect(), Qt.AlignmentFlag.AlignCenter,
+                "지도 이미지 파일을 불러오지 못했습니다.\\nassets/korea_map_base.png 위치를 확인하세요."
+            )
         painter.setPen(QColor("#879181"))
         painter.setFont(QFont("Malgun Gothic", 8))
         painter.drawText(
@@ -2370,6 +2487,101 @@ class KoreaMapCanvas(QWidget):
         super().mouseReleaseEvent(event)
 
 
+
+
+class CampingGuide(QWidget):
+    """Searchable glossary for common backpacking and camping terms."""
+    TERMS = [
+        ("R-value", "수면 매트의 단열 성능을 나타내는 값입니다. 일반적으로 높을수록 지면으로 빠져나가는 열을 줄이는 데 유리합니다."),
+        ("Comfort 온도", "ISO 침낭 시험에서 표준 여성 모델이 편안하게 잘 수 있다고 평가되는 기준 온도입니다. 모든 사람에게 보장되는 온도는 아닙니다."),
+        ("Limit 온도", "표준 남성 모델이 웅크린 자세로 추위를 견딜 수 있는 하한 기준입니다. 편안한 수면 온도로 받아들이면 안 됩니다."),
+        ("Extreme 온도", "극한 조건에서의 위험 기준에 가까운 시험 지표입니다. 실제 야영을 계획할 때 목표 온도로 사용하면 안 됩니다."),
+        ("필파워 (Fill Power)", "다운이 부풀어 오르는 정도를 나타내는 지표입니다. 필파워만으로 침낭의 전체 보온력이 결정되지는 않으며 충전량과 구조도 중요합니다."),
+        ("충전량", "침낭이나 의류 안에 들어간 다운 또는 합성 충전재의 무게입니다. 같은 필파워라도 충전량이 많으면 보온 성능이 달라질 수 있습니다."),
+        ("로프트 (Loft)", "다운이나 충전재가 부풀어 만들어내는 두께와 공기층입니다. 공기층은 열이 빠져나가는 것을 줄이는 데 도움을 줍니다."),
+        ("쉘터 (Shelter)", "텐트, 타프, 비박 색 등 외부 바람과 날씨로부터 몸과 장비를 보호하는 공간 또는 장비를 말합니다."),
+        ("결로", "따뜻하고 습한 공기가 차가운 표면을 만나 수증기가 물방울로 바뀌는 현상입니다. 침낭과 의류가 젖지 않도록 환기와 수분 관리가 중요합니다."),
+        ("이슬점", "공기가 냉각되어 수증기가 물방울로 응결하기 시작하는 온도입니다. 결로 가능성을 이해할 때 참고합니다."),
+        ("레이어링 (Layering)", "기능이 다른 옷을 여러 겹 겹쳐 입는 방식입니다. 기온과 활동량에 따라 겹을 추가하거나 벗어 체온과 땀을 관리합니다."),
+        ("돌풍", "짧은 시간 동안 평균 풍속보다 강하게 부는 바람입니다. 순간적인 바람 변화와 쉘터의 안정성을 판단할 때 참고합니다."),
+        ("강수확률과 강수량", "강수확률은 특정 시간·지역에 강수가 발생할 가능성이고, 강수량은 예상되는 물의 양입니다. 두 값은 서로 다른 정보입니다."),
+        ("적설", "눈이 쌓이는 정도를 나타내는 예보 항목입니다. 적설량과 강수량은 단위와 의미가 다르므로 구분해서 확인합니다."),
+        ("패킹 부피", "장비를 수납했을 때 차지하는 대략적인 공간입니다. 치수로 계산한 부피는 실제 압축 형태나 빈 공간 때문에 실측 부피와 다를 수 있습니다."),
+        ("3계절·4계절 장비", "주로 사용하는 계절과 환경을 구분하는 일반적인 제품 분류입니다. 모든 브랜드에 공통으로 적용되는 엄격한 성능 등급은 아닙니다."),
+        ("체감온도", "기온뿐 아니라 바람 등으로 사람이 느끼는 추위나 더위를 표현한 지표입니다. 침낭 안의 실제 수면 온도와 동일한 값은 아닙니다."),
+        ("그라운드시트", "텐트 바닥 아래에 까는 보호용 시트입니다. 바닥 오염과 마찰을 줄이는 데 도움을 주지만, 일반적으로 매트의 단열 성능을 대체하지는 않습니다."),
+    ]
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(26, 26, 28, 24)
+        outer.setSpacing(12)
+
+        eyebrow = QLabel("LAID-BACK CHECKER  /  GUIDE")
+        eyebrow.setObjectName("eyebrow")
+        title = QLabel("CAMPING GUIDE")
+        title.setObjectName("moduleTitle")
+        desc = QLabel("백패킹과 캠핑에서 자주 쓰는 용어를 쉽게 찾아보세요.")
+        desc.setObjectName("moduleDesc")
+        outer.addWidget(eyebrow)
+        outer.addWidget(title)
+        outer.addWidget(desc)
+
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("용어 검색  ·  예: R-value, 필파워, 결로")
+        self.search.textChanged.connect(self.filter_terms)
+        outer.addWidget(self.search)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        host = QWidget()
+        self.cards_layout = QGridLayout(host)
+        self.cards_layout.setContentsMargins(1, 2, 8, 8)
+        self.cards_layout.setHorizontalSpacing(12)
+        self.cards_layout.setVerticalSpacing(12)
+        self.cards = []
+        for index, (term, description) in enumerate(self.TERMS):
+            card = QFrame()
+            card.setObjectName("guideCard")
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(15, 13, 15, 14)
+            card_layout.setSpacing(7)
+            heading = QLabel(term)
+            heading.setObjectName("guideTerm")
+            body = QLabel(description)
+            body.setObjectName("guideDescription")
+            body.setWordWrap(True)
+            card_layout.addWidget(heading)
+            card_layout.addWidget(body)
+            self.cards_layout.addWidget(card, index // 2, index % 2)
+            self.cards.append((card, term.casefold(), description.casefold()))
+        self.scroll.setWidget(host)
+        outer.addWidget(self.scroll, 1)
+
+    def filter_terms(self, text):
+        query = (text or "").strip().casefold()
+        matches = []
+        for card, term, description in self.cards:
+            self.cards_layout.removeWidget(card)
+            card.hide()
+            if not query or query in term or query in description:
+                matches.append(card)
+
+        for index, card in enumerate(matches):
+            self.cards_layout.addWidget(card, index // 2, index % 2)
+            card.show()
+
+        if not hasattr(self, "empty_label"):
+            self.empty_label = QLabel("검색 결과가 없습니다.")
+            self.empty_label.setObjectName("mutedLabel")
+        self.cards_layout.removeWidget(self.empty_label)
+        if not matches:
+            self.cards_layout.addWidget(self.empty_label, 0, 0, 1, 2)
+            self.empty_label.show()
+        else:
+            self.empty_label.hide()
 
 
 class SettingsPage(QWidget):
@@ -2536,21 +2748,24 @@ class MainWindow(QMainWindow):
 
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
-        self.sidebar.setFixedWidth(68)
+        self.sidebar.setFixedWidth(76)
         side_layout = QVBoxLayout(self.sidebar)
-        side_layout.setContentsMargins(10, 22, 10, 18)
+        side_layout.setContentsMargins(10, 20, 10, 18)
         side_layout.setSpacing(8)
 
-        logo = QLabel("△")
-        logo.setObjectName("sideLogo")
-        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        logo = QPushButton("△")
+        logo.setObjectName("sideLogoButton")
+        logo.setCursor(Qt.CursorShape.PointingHandCursor)
+        logo.setToolTip("홈으로 이동")
+        logo.setFixedHeight(50)
+        logo.clicked.connect(lambda: self.change_page(0))
         side_layout.addWidget(logo)
-        side_layout.addSpacing(20)
+        side_layout.addSpacing(12)
 
         self.nav_buttons = []
-        for i, (icon, label) in enumerate(NAV_ITEMS):
-            btn = NavButton(icon, label, i, self.change_page)
-            btn.setProperty("active", i == 0)
+        for icon, label, page_index in NAV_ITEMS:
+            btn = NavButton(icon, label, page_index, self.change_page)
+            btn.setProperty("active", False)
             self.nav_buttons.append(btn)
             side_layout.addWidget(btn)
         side_layout.addStretch(1)
@@ -2580,9 +2795,10 @@ class MainWindow(QMainWindow):
             3: lambda: ColdSimulator(self.save_path),
             4: lambda: CondensationChecker(),
             5: lambda: RestrictionMap(),
-            6: lambda: SettingsPage(self.save_path),
+            6: lambda: CampingGuide(),
+            7: lambda: SettingsPage(self.save_path),
         }
-        for _ in range(1, len(NAV_ITEMS)):
+        for _ in range(1, 8):
             placeholder = QWidget()
             placeholder.setObjectName("pagePlaceholder")
             self.stack.addWidget(placeholder)
@@ -2599,9 +2815,9 @@ class MainWindow(QMainWindow):
             if event.type() == event.Type.Enter:
                 for btn in self.nav_buttons:
                     btn.set_expanded(True)
-                self.animate_sidebar(224)
+                self.animate_sidebar(248)
             elif event.type() == event.Type.Leave:
-                self.animate_sidebar(68)
+                self.animate_sidebar(76)
                 for btn in self.nav_buttons:
                     btn.set_expanded(False)
         return super().eventFilter(obj, event)
@@ -2631,63 +2847,15 @@ class MainWindow(QMainWindow):
             self.pages[index] = page
         self.current_index = index
         self.stack.setCurrentIndex(index)
-        for i, btn in enumerate(self.nav_buttons):
-            btn.setProperty("active", i == index)
+        for btn in self.nav_buttons:
+            btn.setProperty("active", btn.index == index)
             btn.style().unpolish(btn)
             btn.style().polish(btn)
 
     def make_home(self):
-        page = MountainBackground()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(36, 54, 48, 42)
-        layout.setSpacing(0)
-
-        top = QHBoxLayout()
-        brand = QLabel("Laid-back Checker")
-        brand.setObjectName("brand")
-        top.addWidget(brand)
-        top.addStretch(1)
-        ver = QLabel("VERSION 0.1.2")
-        ver.setObjectName("versionTag")
-        top.addWidget(ver)
-        layout.addLayout(top)
-        layout.addStretch(2)
-
-        hero = QVBoxLayout()
-        hero.setSpacing(12)
-        mark = QLabel("△")
-        mark.setObjectName("tentMark")
-        hero.addWidget(mark)
-        heading = QLabel("가볍게 준비하고,\n안전하게 머물다.")
-        heading.setObjectName("heroHeading")
-        hero.addWidget(heading)
-        sub = QLabel("A simple toolkit for campers and backpackers.")
-        sub.setObjectName("heroSub")
-        hero.addWidget(sub)
-
-        actions = QHBoxLayout()
-        actions.setSpacing(8)
-        for label, index, primary in (
-            ("장비 관리", 2, True),
-            ("혹한기 분석", 3, False),
-            ("날씨 확인", 1, False),
-        ):
-            action = QPushButton(label)
-            action.setObjectName("primaryButton" if primary else "secondaryButton")
-            action.clicked.connect(lambda checked=False, page=index: self.change_page(page))
-            actions.addWidget(action)
-        actions.addStretch(1)
-        hero.addSpacing(10)
-        hero.addLayout(actions)
-        layout.addLayout(hero)
-        layout.addStretch(3)
-
-        footer = QHBoxLayout()
-        note = QLabel("개인 장비와 기록은 이 컴퓨터에 저장됩니다.")
-        note.setObjectName("footerNote")
-        footer.addWidget(note)
-        footer.addStretch(1)
-        layout.addLayout(footer)
+        # Intentionally empty landing screen. The logo is the only Home control.
+        page = QWidget()
+        page.setObjectName("homePage")
         return page
 
     def make_placeholder(self, title, desc):
@@ -2724,26 +2892,35 @@ class MainWindow(QMainWindow):
             font-size: 13px;
             background: transparent;
         }
-        QWidget#base, QStackedWidget, QWidget#modulePage, QWidget#pagePlaceholder {
+        QWidget#base, QStackedWidget, QWidget#modulePage, QWidget#pagePlaceholder,
+        QWidget#homePage {
             background: #171b17;
         }
         QFrame#sidebar {
             background: #111511;
             border-right: 1px solid #2d352d;
         }
-        QLabel#sideLogo {
+        QPushButton#sideLogoButton {
             color: #a4ad8b;
-            font-size: 27px;
+            background: transparent;
+            border: 0;
+            border-radius: 10px;
+            font-size: 31px;
             font-weight: 300;
         }
+        QPushButton#sideLogoButton:hover {
+            color: #e7edda;
+            background: #222a22;
+        }
         QPushButton#navButton {
-            color: #92998e;
+            color: #aeb6a7;
             background: transparent;
             border: 0;
             border-radius: 9px;
             text-align: left;
-            padding: 0 12px;
-            font-size: 13px;
+            padding: 0 13px;
+            font-size: 15px;
+            font-weight: 500;
         }
         QPushButton#navButton:hover {
             background: #222a22;
@@ -2778,6 +2955,13 @@ class MainWindow(QMainWindow):
         QLabel#fieldLabel { color: #c5ccbd; font-size: 11px; font-weight: 600; }
         QFrame#separator { color: #343b32; }
         QLabel#moduleHint { color: #81897b; font-size: 12px; }
+        QLabel#guideTerm { color: #e8e9e1; font-size: 16px; font-weight: 600; }
+        QLabel#guideDescription { color: #aeb6a7; font-size: 13px; line-height: 1.4; }
+        QFrame#guideCard {
+            background: #1e251f;
+            border: 1px solid #303a30;
+            border-radius: 12px;
+        }
 
         QFrame#gearPanel, QFrame#dialogSection {
             background: #1e251f;
@@ -2907,8 +3091,8 @@ class MainWindow(QMainWindow):
             border: 0;
             width: 25px;
         }
-        QCheckBox { spacing: 8px; color: #cbd1c5; }
-        QCheckBox::indicator { width: 16px; height: 16px; }
+        QCheckBox { spacing: 0px; color: #cbd1c5; padding: 0px; margin: 0px; }
+        QCheckBox::indicator { width: 18px; height: 18px; }
         QScrollArea { border: 0; background: transparent; }
         QSplitter::handle { background: #171d18; }
         QTableWidget {

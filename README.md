@@ -3,12 +3,13 @@
 Windows desktop toolkit for camping and backpacking.
 
 ## Included modules
-- Weather Crosscheck: hourly forecast model comparison via Open-Meteo (ECMWF, NOAA GFS, DWD ICON).
-- Gear Manager: local gear inventory, packed-weight total, and estimated packing volume from cylindrical or rectangular dimensions.
+- Weather Crosscheck: hourly triple-check of temperature, wind, gusts, precipitation probability/amount, humidity and snowfall across Open-Meteo ECMWF, NOAA GFS and DWD ICON models; each metric cell shows all available model values.
+- Gear Manager: local gear inventory, packed-weight total, estimated packing volume, and separate save/load/delete controls for gear sets.
 - Personal calibration records: checkbox-based selective deletion and full deletion, with recalculation after changes.
 - Cold Simulator: conservative sleeping-system reference check (not a safety guarantee).
 - Condensation Checker: dew-point-based condensation risk reference.
 - Camp Restriction Map: lightweight offline raster map based on 2025 Q2 SGIS administrative boundaries, with locally saved personal annotations. It does not automatically identify legal camping-ban areas.
+- Camping Guide: searchable glossary for common beginner camping and backpacking terms.
 - Settings: JSON data backup and restore; full local-data deletion also removes map annotations and saved gear sets.
 
 
@@ -56,3 +57,10 @@ The cold and condensation modules use simplified reference heuristics, not valid
 - The map no longer decodes and rebuilds 252 vector boundary geometries at runtime.
 - Personal calibration records can be selected and deleted independently of other saved data.
 - The cold-simulator calculation engine is intentionally unchanged pending separate research.
+
+
+## Navigation and UI update
+- The home page is intentionally blank; click the triangle logo to return home.
+- Sidebar labels use a larger readable size and include the searchable Camping Guide.
+- Gear-set deletion removes only the selected saved set and never alters the current gear list.
+- Map PNG assets are normalized to true-colour formats and the whole assets folder is bundled in the Windows build.
