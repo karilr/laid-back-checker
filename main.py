@@ -9,14 +9,14 @@ import shutil
 from pathlib import Path
 from datetime import datetime
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, Property, QStandardPaths, Signal
-from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPolygonF, QFont
+from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPolygonF, QFont, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton,
     QVBoxLayout, QHBoxLayout, QStackedWidget, QSizePolicy, QGraphicsOpacityEffect,
     QDialog, QLineEdit, QComboBox, QDoubleSpinBox, QTextEdit, QFormLayout,
-    QCheckBox, QMessageBox, QFileDialog, QScrollArea, QSplitter, QTableWidget, QTableWidgetItem, QHeaderView, QDialogButtonBox, QInputDialog
+    QCheckBox, QMessageBox, QFileDialog, QScrollArea, QSplitter, QTableWidget, QTableWidgetItem, QHeaderView, QDialogButtonBox, QInputDialog, QDateEdit
 )
-from PySide6.QtCore import QPointF
+from PySide6.QtCore import QPointF, QUrl, QDate
 
 APP_NAME = "Laid-back Checker"
 VERSION = "v0.1"
@@ -160,7 +160,7 @@ class GearManager(QWidget):
         self.load_data()
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(48, 38, 48, 34)
+        outer.setContentsMargins(32, 38, 36, 34)
         outer.setSpacing(18)
 
         header = QHBoxLayout()
@@ -402,7 +402,7 @@ class ColdSimulator(QWidget):
         self.load_records()
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(48, 34, 48, 30)
+        outer.setContentsMargins(32, 34, 36, 30)
         outer.setSpacing(14)
         eyebrow = QLabel("LAID-BACK CHECKER  /  MODULE")
         eyebrow.setObjectName("eyebrow")
@@ -785,7 +785,7 @@ class CondensationChecker(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         outer=QVBoxLayout(self)
-        outer.setContentsMargins(48,34,48,30)
+        outer.setContentsMargins(32,34,36,30)
         outer.setSpacing(14)
 
         eyebrow=QLabel("LAID-BACK CHECKER  /  MODULE"); eyebrow.setObjectName("eyebrow")
@@ -946,8 +946,9 @@ class WeatherCrosscheck(QWidget):
         self.save_path = Path(save_path) if save_path else None
         self.favorites = set()
         self.worker = None
+        self.rain_mode = False
         self.load_favorites()
-        outer=QVBoxLayout(self); outer.setContentsMargins(42,30,42,26); outer.setSpacing(12)
+        outer=QVBoxLayout(self); outer.setContentsMargins(32,30,36,26); outer.setSpacing(12)
         head=QHBoxLayout()
         titles=QVBoxLayout()
         eyebrow=QLabel("LAID-BACK CHECKER  /  MODULE"); eyebrow.setObjectName("eyebrow")
@@ -964,20 +965,51 @@ class WeatherCrosscheck(QWidget):
         for name,lat,lon,alt,kind in self.LOCATIONS:
             self.place.addItem(f"{name} · {kind}",(name,lat,lon,alt,kind))
         self.place.setMinimumWidth(230)
+        self.date_pick=QDateEdit()
+        self.date_pick.setCalendarPopup(True)
+        self.date_pick.setDisplayFormat("yyyy-MM-dd")
+        today=QDate.currentDate()
+        self.date_pick.setDate(today)
+        self.date_pick.setMinimumDate(today)
+        self.date_pick.setMaximumDate(today.addDays(15))
+        self.date_pick.setToolTip("오늘부터 15일 이내의 예보 날짜를 선택할 수 있습니다.")
+        self.date_pick.setMinimumWidth(126)
         self.fav=QPushButton("☆ 즐겨찾기")
+        self.rain=QPushButton("강수 비교")
+        self.rain.setObjectName("secondaryButton")
+        self.rain.setToolTip("세 예보 모델의 시간별 강수확률(%)과 강수량(mm)을 비교합니다.")
+        self.rain.clicked.connect(self.load_rain_crosscheck)
         self.fetch=QPushButton("예보 불러오기"); self.fetch.setObjectName("primaryButton")
         self.fetch.clicked.connect(self.load_forecast)
-        cl.addWidget(QLabel("장소")); cl.addWidget(self.place,1); cl.addWidget(self.fav); cl.addWidget(self.fetch)
+        cl.addWidget(QLabel("장소")); cl.addWidget(self.place,1)
+        cl.addWidget(QLabel("날짜")); cl.addWidget(self.date_pick)
+        cl.addWidget(self.fav); cl.addWidget(self.rain); cl.addWidget(self.fetch)
         outer.addWidget(controls)
 
         self.status=QLabel("장소를 선택하고 예보 불러오기를 눌러주세요.")
         self.status.setObjectName("mutedLabel"); outer.addWidget(self.status)
+        self.model_strip=QWidget()
+        self.model_strip_layout=QHBoxLayout(self.model_strip)
+        self.model_strip_layout.setContentsMargins(0,0,0,0)
+        self.model_strip_layout.setSpacing(8)
+        outer.addWidget(self.model_strip)
         self.table=QTableWidget(0,8)
         self.table.setHorizontalHeaderLabels(["시간","기온","풍속","돌풍","강수확률","강수량","습도","적설"])
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        header_view = self.table.horizontalHeader()
+        header_view.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header_view.setDefaultSectionSize(112)
+        header_view.setMinimumSectionSize(96)
+        header_view.setStretchLastSection(False)
+        self.table.setColumnWidth(0, 132)
+        self.table.verticalHeader().setDefaultSectionSize(34)
+        self.table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
+        self.table.setVerticalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
         self.table.setAlternatingRowColors(True)
+        self.table.setWordWrap(False)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.table.setObjectName("weatherTable")
+        self.table.setStyleSheet("QTableWidget#weatherTable { gridline-color: #343b34; } QHeaderView::section { padding: 7px 5px; font-size: 10px; font-weight: 600; } QTableWidget::item { padding: 4px 5px; }")
         outer.addWidget(self.table,1)
 
         self.source=QLabel("자료 출처: Open-Meteo · ECMWF / NOAA / DWD 모델별 자료. CC BY 4.0.")
@@ -985,6 +1017,11 @@ class WeatherCrosscheck(QWidget):
         self.place.currentIndexChanged.connect(self.update_favorite_button)
         self.fav.clicked.connect(self.toggle_favorite)
         self.update_favorite_button()
+
+    def load_rain_crosscheck(self):
+        # Dedicated view of hourly precipitation probability and amount.
+        self.rain_mode = True
+        self._start_forecast()
 
     def load_favorites(self):
         if not self.save_path:
@@ -1024,17 +1061,22 @@ class WeatherCrosscheck(QWidget):
         self.update_favorite_button()
 
     def load_forecast(self):
+        self.rain_mode = False
+        self._start_forecast()
+
+    def _start_forecast(self):
         from PySide6.QtCore import QThread, Signal
         from urllib.parse import urlencode
         import urllib.request, json as _json
         loc=self.place.currentData()
         name,lat,lon,alt,kind=loc
+        selected_date=self.date_pick.date().toString("yyyy-MM-dd")
         if self.worker is not None and self.worker.isRunning():
             return
         self.fetch.setEnabled(False)
         self.status.setText(f"{name} 예보를 가져오는 중…")
         class Worker(QThread):
-            done=Signal(object, str, str)
+            done=Signal(object, str, str, str)
             def run(worker_self):
                 result={}
                 errors=[]
@@ -1042,7 +1084,7 @@ class WeatherCrosscheck(QWidget):
                     params={
                         "latitude":lat,"longitude":lon,"elevation":alt,
                         "hourly":"temperature_2m,wind_speed_10m,wind_gusts_10m,precipitation_probability,precipitation,relative_humidity_2m,snowfall",
-                        "forecast_days":3,"timezone":"Asia/Seoul","wind_speed_unit":"ms",
+                        "forecast_days":16,"timezone":"Asia/Seoul","wind_speed_unit":"ms",
                         "models":model
                     }
                     url="https://api.open-meteo.com/v1/forecast?"+urlencode(params)
@@ -1052,12 +1094,12 @@ class WeatherCrosscheck(QWidget):
                             result[label]=_json.loads(resp.read().decode("utf-8"))
                     except Exception as e:
                         errors.append(f"{label}: {e}")
-                worker_self.done.emit(result,"; ".join(errors),name)
+                worker_self.done.emit(result,"; ".join(errors),name,selected_date)
         self.worker=Worker(self)
         self.worker.done.connect(self.show_forecast)
         self.worker.start()
 
-    def show_forecast(self, results, errors, requested_name):
+    def show_forecast(self, results, errors, requested_name, selected_date):
         self.fetch.setEnabled(True)
         if not results:
             self.status.setText("예보를 가져오지 못했습니다. 인터넷 연결을 확인해 주세요. "+errors)
@@ -1081,12 +1123,10 @@ class WeatherCrosscheck(QWidget):
         if not results:
             self.status.setText("모델 응답 형식이 올바르지 않습니다. "+errors)
             return
-        # Select local-time period from 04:00 today through 04:00 tomorrow.
+        # Show the selected date's local 04:00-to-next-day-04:00 window.
         times=next(iter(model_indexes.values())).keys()
         from datetime import datetime, timedelta
-        now=datetime.now()
-        start=now.replace(hour=4,minute=0,second=0,microsecond=0)
-        if now.hour<4: start-=timedelta(days=1)
+        start=datetime.fromisoformat(selected_date).replace(hour=4,minute=0,second=0,microsecond=0)
         end=start+timedelta(days=1)
         selected_times=[]
         for stamp in times:
@@ -1101,16 +1141,43 @@ class WeatherCrosscheck(QWidget):
         if not selected_times:
             self.status.setText("요청한 시간 범위의 예보 데이터가 없습니다. 다른 시간에 다시 시도해 주세요.")
             return
-        fields=[("temperature_2m","기온","°C"),("wind_speed_10m","풍속","m/s"),
-                ("wind_gusts_10m","돌풍","m/s"),("precipitation_probability","강수확률","%"),
-                ("precipitation","강수량","mm"),("relative_humidity_2m","습도","%"),
-                ("snowfall","적설","cm")]
+        all_fields=[("temperature_2m","기온","°C"),("wind_speed_10m","풍속","m/s"),
+                    ("wind_gusts_10m","돌풍","m/s"),("precipitation_probability","강수확률","%"),
+                    ("precipitation","강수량","mm"),("relative_humidity_2m","습도","%"),
+                    ("snowfall","적설","cm")]
+        fields=([("precipitation_probability","강수확률","%"),
+                 ("precipitation","강수량","mm")] if self.rain_mode else all_fields)
         headers=["시간"]
         for model in results:
-            headers += [f"{model} {label}" for key,label,unit in fields]
-        headers += ["평균 기온","평균 풍속"]
+            headers += [f"{label} ({unit})" for key,label,unit in fields]
+        if not self.rain_mode:
+            headers += ["평균 기온 (°C)","평균 풍속 (m/s)"]
         self.table.clear()
         self.table.setColumnCount(len(headers)); self.table.setHorizontalHeaderLabels(headers)
+        model_countries={"ECMWF IFS":"유럽","NOAA GFS":"미국","DWD ICON":"독일"}
+        while self.model_strip_layout.count():
+            item=self.model_strip_layout.takeAt(0)
+            if item.widget(): item.widget().deleteLater()
+        for model in results:
+            model_card=QFrame()
+            model_card.setObjectName("gearPanel")
+            ml=QVBoxLayout(model_card); ml.setContentsMargins(10,5,10,5); ml.setSpacing(1)
+            name_label=QLabel(model); name_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            name_label.setStyleSheet("font-weight:700;")
+            country_label=QLabel(model_countries.get(model,"")); country_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            country_label.setStyleSheet("font-size:10px; color:#9aa397;")
+            ml.addWidget(name_label); ml.addWidget(country_label)
+            self.model_strip_layout.addWidget(model_card,1)
+        self.model_strip_layout.addStretch(1)
+        self.table.setColumnWidth(0, 132)
+        if self.rain_mode:
+            for col in range(1,len(headers)):
+                self.table.setColumnWidth(col, 112)
+        else:
+            for col in range(1,len(headers)-2):
+                self.table.setColumnWidth(col, 104)
+            self.table.setColumnWidth(len(headers)-2, 112)
+            self.table.setColumnWidth(len(headers)-1, 112)
         self.table.setRowCount(len(selected_times))
         for r,stamp in enumerate(selected_times):
             dt=datetime.fromisoformat(stamp)
@@ -1126,10 +1193,15 @@ class WeatherCrosscheck(QWidget):
                     if key=="wind_speed_10m" and isinstance(value,(int,float)): winds.append(value)
                     text=f"{value:.1f}" if isinstance(value,(int,float)) else "--"
                     self.table.setItem(r,1+c*len(fields)+j,QTableWidgetItem(text))
-            self.table.setItem(r,len(headers)-2,QTableWidgetItem("--" if not temps else f"{sum(temps)/len(temps):.1f}"))
-            self.table.setItem(r,len(headers)-1,QTableWidgetItem("--" if not winds else f"{sum(winds)/len(winds):.1f}"))
-        self.status.setText(f"{requested_name} · {start:%Y-%m-%d 04:00} ~ {end:%m-%d 04:00} · 모델 {len(results)}개 응답"+(f" · 일부 실패: {errors}" if errors else ""))
-        self.source.setText("자료 출처: Open-Meteo (CC BY 4.0). ECMWF·NOAA·DWD 모델 결과를 Open-Meteo에서 조회합니다. 모델별 예측은 서로 다르며 평균은 응답 모델만 계산합니다.")
+            if not self.rain_mode:
+                self.table.setItem(r,len(headers)-2,QTableWidgetItem("--" if not temps else f"{sum(temps)/len(temps):.1f}"))
+                self.table.setItem(r,len(headers)-1,QTableWidgetItem("--" if not winds else f"{sum(winds)/len(winds):.1f}"))
+        view_name = "시간별 강수 비교" if self.rain_mode else "전체 기상 비교"
+        self.status.setText(f"{requested_name} · {view_name} · 선택 날짜 {start:%Y-%m-%d} 04:00 ~ {end:%m-%d} 04:00 · 모델 {len(results)}개 응답"+(f" · 일부 실패: {errors}" if errors else ""))
+        if self.rain_mode:
+            self.source.setText("강수확률(%)과 시간당 강수량(mm) 비교 · Open-Meteo (CC BY 4.0). 시간별 예보이며 초단기 실황·10분 예측은 아닙니다.")
+        else:
+            self.source.setText("자료 출처: Open-Meteo (CC BY 4.0). ECMWF·NOAA·DWD 모델 결과를 Open-Meteo에서 조회합니다. 모델별 예측은 서로 다르며 평균은 응답 모델만 계산합니다.")
 
 
 
@@ -1137,10 +1209,10 @@ class RestrictionMap(QWidget):
     """National overview UI. Only verified legal restriction records may be colored red."""
     def __init__(self, parent=None):
         super().__init__(parent)
-        outer=QVBoxLayout(self); outer.setContentsMargins(42,30,42,26); outer.setSpacing(12)
+        outer=QVBoxLayout(self); outer.setContentsMargins(32,30,36,26); outer.setSpacing(12)
         eyebrow=QLabel("LAID-BACK CHECKER  /  MODULE"); eyebrow.setObjectName("eyebrow")
         title=QLabel("CAMP RESTRICTION MAP"); title.setObjectName("moduleTitle")
-        desc=QLabel("전국 개략 위치도 · 현재 공식 제한구역 데이터 미등록")
+        desc=QLabel("공식 산림·입산통제·토지이용 지도 참고 · 제한 여부는 구역별 원문 확인 필요")
         desc.setObjectName("moduleDesc")
         outer.addWidget(eyebrow); outer.addWidget(title); outer.addWidget(desc)
 
@@ -1151,15 +1223,29 @@ class RestrictionMap(QWidget):
         side=QFrame(); side.setObjectName("gearPanel")
         sl=QVBoxLayout(side); sl.setContentsMargins(16,16,16,16); sl.setSpacing(12)
         key=QLabel("지도 범례"); key.setObjectName("panelTitle"); sl.addWidget(key)
-        sl.addWidget(self.legend_row("#D94A45","야영 불가","공식 금지 근거 확인"))
-        sl.addWidget(self.legend_row("#858B86","야영 여부 확인 필요","공식 자료 추가 확인 필요"))
+        sl.addWidget(self.legend_row("#D94A45","야영·출입 제한","해당 구역의 법령·고시 원문 확인 필요"))
+        sl.addWidget(self.legend_row("#858B86","별도 확인 구역","보호구역·입산통제 등 규정별 확인 필요"))
         sep=QFrame(); sep.setFrameShape(QFrame.Shape.HLine); sep.setObjectName("separator"); sl.addWidget(sep)
         self.detail_title=QLabel("구역을 선택하세요"); self.detail_title.setObjectName("detailTitle")
         self.detail=QLabel("지도에 표시된 구역을 선택하면 제한 사유와 공식 출처를 확인할 수 있습니다.")
         self.detail.setWordWrap(True); self.detail.setObjectName("mutedLabel")
         sl.addWidget(self.detail_title); sl.addWidget(self.detail)
+        sl.addSpacing(8)
+        official_title=QLabel("공식 지도 바로가기"); official_title.setObjectName("panelTitle")
+        sl.addWidget(official_title)
+        for label, url in [
+            ("산림공간정보서비스", "https://map.forest.go.kr/"),
+            ("산림청 입산통제 안내", "https://hiking.kworks.co.kr/new_intro.aspx"),
+            ("환경공간정보서비스", "https://egis.me.go.kr/"),
+            ("산림보호 공간정보(WMS/WFS)", "https://www.data.go.kr/data/15059380/openapi.do")
+        ]:
+            link_btn=QPushButton(label)
+            link_btn.setObjectName("secondaryButton")
+            link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            link_btn.clicked.connect(lambda checked=False, target=url: QDesktopServices.openUrl(QUrl(target)))
+            sl.addWidget(link_btn)
         sl.addStretch(1)
-        caution=QLabel("주의: 지도에 표시가 없다고 야영이 허용되는 것은 아닙니다. 사유지 및 별도 관리 규정은 현장에서 추가 확인하세요.")
+        caution=QLabel("주의: 전국 단일 '야영 금지' 공간 데이터가 모든 제한 사유를 포괄하는 것은 아닙니다. 입산통제, 국립공원·보호구역, 산림 내 취사·야영 규정, 지자체 고시, 사유지 허가를 각각 확인해야 합니다. 지도에 표시가 없다고 야영이 허용되는 것은 아닙니다.")
         caution.setWordWrap(True); caution.setObjectName("mutedLabel")
         sl.addWidget(caution)
         body.addWidget(side,2); outer.addLayout(body,1)
@@ -1180,9 +1266,10 @@ class RestrictionMap(QWidget):
     def show_region(self,region):
         self.detail_title.setText(region)
         self.detail.setText(
-            "현재는 지역 선택용 개략 지도만 제공하며, 공식 제한구역 데이터는 등록되어 있지 않습니다.\n\n"
-            "따라서 이 지역을 야영 불가 또는 허용으로 단정할 수 없습니다. "
-            "실제 출발 전에는 지자체 고시·공고와 관리기관 안내를 반드시 확인하세요."
+            "이 화면은 전국의 모든 야영 금지 경계를 직접 표시하는 법적 지도는 아닙니다. "
+            "산림청 산림공간정보, 입산통제 안내, 환경공간정보 등 공식 지도에서 관련 구역을 확인할 수 있습니다.\n\n"
+            "산림보호구역·입산통제구역·국립공원 등은 지정 목적과 고시 내용에 따라 출입·취사·야영 규정이 다릅니다. "
+            "해당 구역의 최신 고시와 관리기관 안내를 확인한 뒤 이용하세요."
         )
 
 
@@ -1195,8 +1282,8 @@ class KoreaMapCanvas(QWidget):
         self.setMinimumSize(420,480)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.regions=[
-            ("수도권",0.44,0.22),("강원권",0.65,0.25),("충청권",0.43,0.48),
-            ("전라권",0.35,0.70),("경상권",0.66,0.62),("제주",0.31,0.91)
+            ("수도권",0.38,0.34),("강원권",0.58,0.32),("충청권",0.39,0.51),
+            ("전라권",0.34,0.69),("경상권",0.57,0.65),("제주",0.25,0.93)
         ]
         self.selected="대한민국"
 
@@ -1206,11 +1293,14 @@ class KoreaMapCanvas(QWidget):
         w,h=self.width(),self.height()
         # Stylized mainland silhouette for visual navigation only.
         pts=[
-            (0.48,0.06),(0.57,0.10),(0.61,0.17),(0.70,0.19),(0.73,0.27),
-            (0.68,0.34),(0.73,0.42),(0.68,0.50),(0.72,0.57),(0.65,0.65),
-            (0.62,0.75),(0.54,0.82),(0.48,0.78),(0.43,0.70),(0.35,0.67),
-            (0.31,0.59),(0.35,0.52),(0.30,0.44),(0.35,0.36),(0.34,0.28),
-            (0.40,0.22),(0.39,0.14)
+            # Approximate Korean peninsula outline, north at top; schematic only.
+            (0.43,0.04),(0.50,0.07),(0.55,0.13),(0.60,0.16),(0.63,0.22),
+            (0.68,0.25),(0.70,0.31),(0.66,0.36),(0.69,0.42),(0.65,0.47),
+            (0.67,0.52),(0.63,0.57),(0.65,0.62),(0.61,0.67),(0.59,0.73),
+            (0.55,0.79),(0.52,0.86),(0.48,0.91),(0.44,0.86),(0.42,0.79),
+            (0.38,0.74),(0.34,0.70),(0.31,0.64),(0.34,0.58),(0.30,0.53),
+            (0.32,0.47),(0.29,0.41),(0.33,0.36),(0.31,0.30),(0.35,0.25),
+            (0.37,0.19),(0.40,0.14),(0.39,0.09)
         ]
         poly=QPolygonF([QPointF(x*w,y*h) for x,y in pts])
         p.setPen(QColor("#64715c")); p.setBrush(QColor("#303b30")); p.drawPolygon(poly)
@@ -1241,7 +1331,7 @@ class SettingsPage(QWidget):
     def __init__(self, save_path, parent=None):
         super().__init__(parent)
         self.save_path=Path(save_path)
-        outer=QVBoxLayout(self); outer.setContentsMargins(48,38,48,34); outer.setSpacing(16)
+        outer=QVBoxLayout(self); outer.setContentsMargins(32,38,36,34); outer.setSpacing(16)
         eyebrow=QLabel("LAID-BACK CHECKER  /  SETTINGS"); eyebrow.setObjectName("eyebrow")
         title=QLabel("SETTINGS"); title.setObjectName("moduleTitle")
         desc=QLabel("개인 데이터 백업과 복원, 프로그램 정보를 관리합니다."); desc.setObjectName("moduleDesc")
@@ -1251,14 +1341,63 @@ class SettingsPage(QWidget):
         note=QLabel("장비 목록, 즐겨찾기, 개인 기록은 이 컴퓨터에 저장됩니다. 백업 파일을 안전한 위치에 보관하세요.")
         note.setWordWrap(True); note.setObjectName("mutedLabel"); lay.addWidget(note)
         row=QHBoxLayout(); backup=QPushButton("데이터 백업"); restore=QPushButton("백업 복원")
-        backup.setObjectName("primaryButton"); backup.clicked.connect(self.backup); restore.clicked.connect(self.restore)
-        row.addWidget(backup); row.addWidget(restore); row.addStretch(1); lay.addLayout(row)
+        delete=QPushButton("개인 데이터 삭제")
+        backup.setObjectName("primaryButton"); backup.clicked.connect(self.backup)
+        restore.clicked.connect(self.restore)
+        delete.setObjectName("dangerButton"); delete.clicked.connect(self.delete_data)
+        row.addWidget(backup); row.addWidget(restore); row.addWidget(delete); row.addStretch(1); lay.addLayout(row)
         self.path_label=QLabel(f"저장 위치: {self.save_path}"); self.path_label.setWordWrap(True); self.path_label.setObjectName("mutedLabel"); lay.addWidget(self.path_label)
         outer.addWidget(panel)
         about=QFrame(); about.setObjectName("gearPanel"); al=QVBoxLayout(about); al.setContentsMargins(20,18,20,18)
         ah=QLabel("프로그램 정보"); ah.setObjectName("panelTitle")
-        al.addWidget(ah); al.addWidget(QLabel(f"{APP_NAME} {VERSION}")); al.addWidget(QLabel("개인정보는 외부 서버로 전송하지 않도록 설계되었습니다. 날씨 조회 시에는 예보 요청에 필요한 위치 좌표가 Open-Meteo로 전송됩니다."))
+        al.addWidget(ah); al.addWidget(QLabel(f"{APP_NAME} {VERSION}"))
+        privacy=QLabel("개인정보 및 앱에 저장된 개인 기록은 제작자, AI를 포함한 외부 서버로 전송되지 않습니다. 다만 날씨 조회 기능을 사용할 때는 선택한 장소의 예보를 가져오기 위해 해당 장소의 위치 좌표가 날씨 제공 서비스(Open-Meteo)에 전달됩니다.")
+        privacy.setWordWrap(True)
+        privacy.setObjectName("mutedLabel")
+        al.addWidget(privacy)
+        credit = QLabel("Made by. ChatGPT\nDirected by. 합성육애주가")
+        credit.setObjectName("mutedLabel")
+        credit.setStyleSheet("font-size: 12px; line-height: 1.5;")
+        al.addSpacing(8)
+        al.addWidget(credit)
         outer.addWidget(about); outer.addStretch(1)
+
+    def delete_data(self):
+        answer = QMessageBox.warning(
+            self,
+            "개인 데이터 삭제 확인",
+            "이 컴퓨터에 저장된 장비 목록, 날씨 즐겨찾기, 개인 기록을 삭제합니다.\\n\\n"
+            "삭제한 데이터는 복구할 수 없습니다. 계속할까요?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        # Remove the active data file and the app-created restore/temp sidecars.
+        targets = [
+            self.save_path,
+            self.save_path.with_suffix(".before_restore.json"),
+            self.save_path.with_suffix(self.save_path.suffix + ".tmp")
+        ]
+        failures = []
+        for target in targets:
+            try:
+                if target.exists():
+                    target.unlink()
+            except Exception as e:
+                failures.append(f"{target.name}: {e}")
+        if failures:
+            QMessageBox.critical(
+                self, "일부 데이터 삭제 실패",
+                "일부 파일을 삭제하지 못했습니다. 프로그램을 종료한 뒤 파일 권한을 확인하세요.\\n"
+                + "\\n".join(failures)
+            )
+            return
+        QMessageBox.information(
+            self, "개인 데이터 삭제 완료",
+            "이 컴퓨터에 저장된 앱 데이터 파일을 삭제했습니다.\\n"
+            "현재 화면에 남아 있는 값까지 초기화하려면 프로그램을 완전히 종료한 뒤 다시 실행하세요."
+        )
 
     def backup(self):
         if not self.save_path.exists():
@@ -1351,19 +1490,12 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(RestrictionMap())
         self.stack.addWidget(SettingsPage(self.save_path))
 
-        # Sidebar floats above the content; expanding it does not push the page.
-        self.sidebar.setParent(base)
+        # Sidebar occupies its own layout column. Expanding it pushes the page,
+        # instead of covering the left edge of the page content.
+        outer.addWidget(self.sidebar, 0)
         outer.addWidget(self.stack, 1)
         self.setCentralWidget(base)
-        self.sidebar.setGeometry(0, 0, 68, base.height())
-        self.sidebar.raise_()
         self.setStyleSheet(self.stylesheet())
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if hasattr(self, "sidebar") and self.centralWidget():
-            self.sidebar.setGeometry(0, 0, self.sidebar.width(), self.centralWidget().height())
-            self.sidebar.raise_()
 
     def eventFilter(self, obj, event):
         if obj is self.sidebar:
@@ -1401,7 +1533,7 @@ class MainWindow(QMainWindow):
     def make_home(self):
         page = MountainBackground()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(76, 54, 76, 42)
+        layout.setContentsMargins(36, 54, 48, 42)
         layout.setSpacing(0)
 
         top = QHBoxLayout()
@@ -1441,7 +1573,7 @@ class MainWindow(QMainWindow):
         page = QWidget()
         page.setObjectName("modulePage")
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(64, 52, 64, 48)
+        layout.setContentsMargins(36, 52, 48, 48)
         layout.setSpacing(18)
         eyebrow = QLabel("LAID-BACK CHECKER  /  MODULE")
         eyebrow.setObjectName("eyebrow")
