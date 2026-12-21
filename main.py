@@ -23,7 +23,7 @@ from korea_map_data import DATA_B64 as KOREA_MAP_DATA_B64
 
 APP_NAME = "Laid-back Checker"
 VERSION = "v0.1.1"
-APP_ICON_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAYAAABccqhmAAAGX0lEQVR4nO3cXXJTVxCFUZNiDvDC4JJZZASZRTJU8mBUxiDLkqx7TnfvtZ5DWRXrfrvxD5++fPv6/QmI9MfuFwDsIwAQTAAgmABAMAGAYAIAwQQAggkABBMACCYAEEwAIJgAQDABgGACAMEEAIIJAAQTAAgmABBMACCYAEAwAYBgAgDBBACCCQAEEwAIJgAQTAAgmABAMAGAYAIAwQRguH//+3vrn6e2T1++ff2++0VwjF8f3r/+/GfJn6WPz7tfAOucHupLD7PFz+ICGOqaB/nnENz63zODCyCYtccXAQc66sEWjHkEAIIJwDBHr7QrYBYBgGACMMiqdXYFzCEAEEwAhli9yq6AGQQAggnAALvW2BXQnwBAMAFobvcK7/74fIwAQDABaKzK+lZ5HdxOACCYADRVbXWrvR6uIwAQTAAaqrq2VV8XbxMACCYAzVRf2eqvj9cEAIIJQCNHrOsR/9KvK6APAYBgAtDEkevvCsglABBMABpY8Xd/V0AmAYBgAlDcyq/8uwLyCEBhHh6OJgBh3lt5V0AWASjKQ8MKAhDk2nV3BeQQgII8LKwiACFuXXVXQAYBKKbLL/wwgwDwJlfAfAJQiPVnNQHgIlfAbAJQhPVnBwHgXa6AuQSgAOvPLgLAVVwBMwnAZunrLwJ7CQBX6xQWriMAG6Wv/4krYB8B4CYdA8PbBGAT6/+aK2APAeBmnUPDawKwgfU/zxWwngBwlwnBQQCWm7T+fjioPwGAYAKw0KT1P/LjuwLWEQAIJgCLTFz/E1dAXwIAwQRggcnrf+IK6EkADuZNTGUC0FC19T9xBfQjAAfy5qU6AWim6vqfuAJ6EYCDeNPSgQA0Un39T1wBfQjAAbxZ6UIAmuiy/ieugB4E4MESfuiHOQSAw7gC6hOAB7L+dCMAHMoVUJsAPIj1pyMB4HCugLoE4AGsP10JAEu4AmoSgA+y/nQmACzjCqhHAD7A+tOdALCUK6AWAbiT9WcCAWA5V0AdAnAH688UAsAWroAaBOBG1p9JBIBtXAH7CcANrD/TCABbuQL2EoArWX8mEgC2cwXsIwBXsP49icD7BOAd3kRrCOIeArCBN/s6An6ZAFzgzbOWMK4nAIt5k68n5G8TgDd40+whkGsJwELe3PsI+nkCcIZv++3l/9U6AkBJfjhoDQH4hfUniQBQlivgeALwE+tPGgGgNFfAsQTgB+tPIgGgPFfAcQTgyfqTSwBowRVwjPgAWH+SxQeAPlwBjxcdAOtPuugA0I8r4LFiA2D9ITgA9OUKeJzIAFh/eBYZAPpzBTxGXACsP7yICwBzuAI+LioA1h9eiwoA87gCPiYmANYffhcRgKSiJ3IF3C8iAEew/kwwPgApJU/nCrjP+AAcwfozxegAJBScF66A240OwBGsP5OMDcD0cnOeK+A2YwNwBOvPNCMD4Id+srkCrjcyAMB1xgXA+vP05Aq41rgAANcbFQDrz89cAe8bFQDgNmMCYP05xxVw2ZgAwEpTIjAiANafS3wu3zYiALDDhCugfQCsP9fwOT2vfQBgp+5XQOsAWH9u4XP7u9YBgAo6XwFtA2D9uYfP8WttAwD38sNBL1oGwPrDY7QMAHyUK+BZuwBYf3icdgGAR3EFNAuA9YfHahUAeLT0K6BNAKw/PF6LAHQqKv0kXwEtAnAE6w8NAtClpPSWegWUD8ARrD88Kx2ADgVljsQroHQAjmD94UXZAPi2HzukXQFlAwAcr2QArD87JV0BJQMArFEuANafClKugHIBANYpFQDrTyUJV0CpAABrlQmA9aei6VdAmQAA65UIgPWnsslXQIkAAHtsD4D1p4OpV8D2AAD7bA2A9aeTiVeACwCCbQuA9aejaVfA520f+QC7zynoZssF4EGF13Y9E74GAMGWB8D6w3k7ng0XAARbGgDrD5etfkZcABBMACCYAEAwAYBgAgDBBACCLQ2AX9aBy1Y/Iy4ACLY8AK4AOG/Hs7HlAhABeG3XM7HtrwAiAM92Pgufvnz7+n3bR//B7wiQqMIIlgjAiRCQoMKDf1IqAMBavg0IwQQAggkABBMACCYAEEwAIJgAQDABgGACAMEEAIIJAAQTAAgmABBMACCYAEAwAYBgAgDBBACCCQAEEwAIJgAQTAAgmABAMAGAYAIAwQQAggkABBMACCYAEEwAINj/nkwt8ai8pssAAAAASUVORK5CYII="
+APP_ICON_PNG_B64 = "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"
 
 def app_icon():
     pixmap = QPixmap()
@@ -1461,7 +1461,7 @@ class WeatherCrosscheck(QWidget):
 
 
 class RestrictionMap(QWidget):
-    """Minimal two-state map: red only for verified legal camping bans; gray otherwise."""
+    """Offline admin map with user-editable freehand overlay and scrollable legend."""
     def __init__(self, parent=None):
         super().__init__(parent)
         outer = QVBoxLayout(self)
@@ -1472,7 +1472,7 @@ class RestrictionMap(QWidget):
         eyebrow.setObjectName("eyebrow")
         title = QLabel("CAMP RESTRICTION MAP")
         title.setObjectName("moduleTitle")
-        desc = QLabel("대한민국 시군구 경계 · 법적으로 야영이 금지된 구역만 빨간색으로 표시")
+        desc = QLabel("지도 위에 직접 표시 · 붓으로 칠하기 / 지우기")
         desc.setObjectName("moduleDesc")
         outer.addWidget(eyebrow)
         outer.addWidget(title)
@@ -1480,39 +1480,64 @@ class RestrictionMap(QWidget):
 
         body = QHBoxLayout()
         body.setSpacing(16)
+
+        left = QVBoxLayout()
+        left.setSpacing(8)
+        tools = QHBoxLayout()
+        tools.setSpacing(8)
+        self.paint_btn = QPushButton("🔴 칠하기")
+        self.erase_btn = QPushButton("지우개")
+        self.clear_btn = QPushButton("전체 지우기")
+        for b in (self.paint_btn, self.erase_btn, self.clear_btn):
+            b.setObjectName("secondaryButton")
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.paint_btn.setObjectName("primaryButton")
+        self.paint_btn.clicked.connect(lambda: self.map_view.set_tool("paint"))
+        self.erase_btn.clicked.connect(lambda: self.map_view.set_tool("erase"))
+        self.clear_btn.clicked.connect(self.clear_paint)
+        tools.addWidget(self.paint_btn)
+        tools.addWidget(self.erase_btn)
+        tools.addWidget(self.clear_btn)
+        tools.addStretch(1)
+        left.addLayout(tools)
+
         self.map_view = KoreaMapCanvas()
-        body.addWidget(self.map_view, 3)
+        self.map_view.toolChanged.connect(self.update_tool_buttons)
+        left.addWidget(self.map_view, 1)
+        body.addLayout(left, 3)
 
         side = QFrame()
         side.setObjectName("gearPanel")
         sl = QVBoxLayout(side)
         sl.setContentsMargins(20, 20, 20, 20)
-        sl.setSpacing(14)
+        sl.setSpacing(12)
 
         key = QLabel("MAP LEGEND")
         key.setObjectName("panelTitle")
         sl.addWidget(key)
-        sl.addWidget(self.legend_row("#D94A45", "법적 야영 금지", "법령 또는 공식 고시로 야영 금지가 확인된 구역"))
-        sl.addWidget(self.legend_row("#858B86", "확인 자료 없음", "공식 근거를 확보하지 못한 구역"))
+        sl.addWidget(self.legend_row("#D94A45", "법적 야영 금지", "공식 근거와 실제 금지 경계가 확인된 구역"))
+        sl.addWidget(self.legend_row("#858B86", "확인 자료 없음", "공식 근거·경계가 확인되지 않은 구역"))
+        sl.addWidget(self.legend_row("#D94A45", "내가 표시한 영역", "사용자가 붓으로 직접 표시한 영역 · 법적 판정 아님"))
+
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.HLine)
         sep.setObjectName("separator")
         sl.addWidget(sep)
 
-        self.detail_title = QLabel("대한민국")
-        self.detail_title.setObjectName("detailTitle")
-        self.detail = QLabel(
-            "빨간색 적용 대상: 자연공원(지정 야영장 외 금지 구역), 상수원보호구역, "
-            "국·공립 수목원, 국가·지방정원, 도시공원, 공공주차장 중 야영 자체가 법적으로 금지되고 "
-            "공간 경계까지 확인된 곳입니다.\n\n"
-            "현재 내장된 SGIS 자료는 시군구 행정경계이므로 위 시설·보호구역의 세부 경계를 대신하지 않습니다. "
-            "따라서 현재는 모든 구역을 회색으로 표시합니다. 각 대상의 공식 공간자료와 금지 범위를 검증한 뒤에만 "
-            "해당 폴리곤을 빨간색으로 바꿉니다."
+        detail_title = QLabel("대한민국")
+        detail_title.setObjectName("detailTitle")
+        sl.addWidget(detail_title)
+        detail = QLabel(
+            "행정구역 경계는 국가데이터처 SGIS 2025년 2분기 자료입니다.\n\n"
+            "지도 위에서 붓으로 원하는 부분만 직접 칠하거나 지울 수 있습니다. "
+            "행정구역 전체가 아니라 경계 안쪽의 일부만 표시할 수 있습니다.\n\n"
+            "직접 칠한 빨간색은 개인 메모용 표시이며, 법적으로 야영이 금지됐다는 공식 판정은 아닙니다. "
+            "공식 법령·고시와 정확한 공간 경계가 확인된 자료만 법적 금지구역으로 확정해야 합니다."
         )
-        self.detail.setWordWrap(True)
-        self.detail.setObjectName("mutedLabel")
-        sl.addWidget(self.detail_title)
-        sl.addWidget(self.detail)
+        detail.setWordWrap(True)
+        detail.setObjectName("mutedLabel")
+        detail.setMinimumWidth(0)
+        sl.addWidget(detail)
 
         source_title = QLabel("공식 자료 확인")
         source_title.setObjectName("panelTitle")
@@ -1532,16 +1557,40 @@ class RestrictionMap(QWidget):
             )
             sl.addWidget(button)
 
-        sl.addStretch(1)
         note = QLabel(
-            "취사·화기만 제한되는 곳, 입산통제·탐방로 폐쇄 구역은 빨간색 대상에서 제외합니다. "
-            "공식 공간 경계가 확인되지 않은 곳도 회색으로 남깁니다. 지도에 표시가 없다고 야영이 허용된다는 뜻은 아닙니다."
+            "취사·화기만 제한되는 곳, 입산통제·탐방로 폐쇄 구역은 법적 야영 금지와 구분해야 합니다. "
+            "지도에 표시가 없다고 야영이 허용된다는 뜻은 아닙니다."
         )
         note.setWordWrap(True)
         note.setObjectName("mutedLabel")
         sl.addWidget(note)
-        body.addWidget(side, 2)
+        sl.addStretch(1)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(side)
+        scroll.setMinimumWidth(300)
+        body.addWidget(scroll, 2)
         outer.addLayout(body, 1)
+
+    def update_tool_buttons(self, tool):
+        self.paint_btn.setObjectName("primaryButton" if tool == "paint" else "secondaryButton")
+        self.erase_btn.setObjectName("primaryButton" if tool == "erase" else "secondaryButton")
+        self.paint_btn.style().unpolish(self.paint_btn)
+        self.paint_btn.style().polish(self.paint_btn)
+        self.erase_btn.style().unpolish(self.erase_btn)
+        self.erase_btn.style().polish(self.erase_btn)
+
+    def clear_paint(self):
+        answer = QMessageBox.question(
+            self, "표시 지우기", "지도에 직접 칠한 표시를 모두 지울까요?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.map_view.clear_strokes()
 
     def legend_row(self, color, title, sub):
         row = QHBoxLayout()
@@ -1564,24 +1613,63 @@ class RestrictionMap(QWidget):
 
 
 class KoreaMapCanvas(QWidget):
-    """Offline administrative map rendered from official SGIS 2025 Q2 sigungu boundaries."""
-    regionSelected = Signal(str)
+    """Offline SGIS boundaries with a persistent, freehand red/erase overlay."""
+    toolChanged = Signal(str)
     _map_data = None
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumSize(420, 480)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.tool = "paint"
+        self.brush_px = 20
+        self.strokes = []
+        self.active_stroke = None
+        app_dir = Path(QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.AppLocalDataLocation
+        ))
+        app_dir.mkdir(parents=True, exist_ok=True)
+        self.stroke_path = app_dir / "map_paint.json"
+        self.load_strokes()
         if KoreaMapCanvas._map_data is None:
             packed = base64.b64decode(KOREA_MAP_DATA_B64)
             KoreaMapCanvas._map_data = json.loads(zlib.decompress(packed).decode("utf-8"))
 
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), QColor("#171d18"))
+    def set_tool(self, tool):
+        self.tool = "erase" if tool == "erase" else "paint"
+        self.setCursor(Qt.CursorShape.CrossCursor if self.tool == "paint" else Qt.CursorShape.PointingHandCursor)
+        self.toolChanged.emit(self.tool)
 
+    def load_strokes(self):
+        try:
+            if self.stroke_path.exists():
+                data = json.loads(self.stroke_path.read_text(encoding="utf-8"))
+                if isinstance(data, list):
+                    self.strokes = [
+                        x for x in data
+                        if isinstance(x, dict) and x.get("mode") in ("paint", "erase")
+                        and isinstance(x.get("points"), list)
+                    ]
+        except Exception:
+            self.strokes = []
+
+    def save_strokes(self):
+        try:
+            self.stroke_path.parent.mkdir(parents=True, exist_ok=True)
+            temp = self.stroke_path.with_suffix(".tmp")
+            temp.write_text(json.dumps(self.strokes, ensure_ascii=False), encoding="utf-8")
+            temp.replace(self.stroke_path)
+        except Exception:
+            pass
+
+    def clear_strokes(self):
+        self.strokes = []
+        self.active_stroke = None
+        self.save_strokes()
+        self.update()
+
+    def map_rect(self):
         data = self._map_data
         minx, miny, maxx, maxy = data["b"]
         span_x, span_y = maxx - minx, maxy - miny
@@ -1591,7 +1679,65 @@ class KoreaMapCanvas(QWidget):
         draw_w, draw_h = span_x * scale, span_y * scale
         ox = (self.width() - draw_w) / 2
         oy = (self.height() - draw_h) / 2
+        return ox, oy, draw_w, draw_h
 
+    def widget_to_norm(self, point):
+        ox, oy, draw_w, draw_h = self.map_rect()
+        if draw_w <= 0 or draw_h <= 0:
+            return None
+        x = (point.x() - ox) / draw_w
+        y = (point.y() - oy) / draw_h
+        if x < 0 or x > 1 or y < 0 or y > 1:
+            return None
+        return [round(x, 6), round(y, 6)]
+
+    def country_clip_path(self):
+        data = self._map_data
+        ox, oy, draw_w, draw_h = self.map_rect()
+        clip = QPainterPath()
+        clip.setFillRule(Qt.FillRule.OddEvenFill)
+        for feature in data["f"]:
+            for polygon in feature["p"]:
+                for ring in polygon:
+                    if len(ring) < 3:
+                        continue
+                    path = QPainterPath()
+                    x0, y0 = ring[0]
+                    path.moveTo(ox + (x0 / 100000) * draw_w,
+                                oy + (y0 / 100000) * draw_h)
+                    for x, y in ring[1:]:
+                        path.lineTo(ox + (x / 100000) * draw_w,
+                                    oy + (y / 100000) * draw_h)
+                    path.closeSubpath()
+                    clip.addPath(path)
+        return clip
+
+    def draw_stroke(self, painter, stroke):
+        pts = stroke.get("points", [])
+        if not pts:
+            return
+        ox, oy, draw_w, draw_h = self.map_rect()
+        width = max(2, float(stroke.get("width", 0.018)) * draw_w)
+        color = QColor("#D94A45") if stroke.get("mode") == "paint" else QColor("#858B86")
+        pen = QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        if len(pts) == 1:
+            x, y = pts[0]
+            painter.drawPoint(round(ox + x * draw_w), round(oy + y * draw_h))
+        else:
+            for a, b in zip(pts, pts[1:]):
+                painter.drawLine(
+                    round(ox + a[0] * draw_w), round(oy + a[1] * draw_h),
+                    round(ox + b[0] * draw_w), round(oy + b[1] * draw_h)
+                )
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(self.rect(), QColor("#171d18"))
+
+        data = self._map_data
+        ox, oy, draw_w, draw_h = self.map_rect()
         pen = QPen(QColor("#59645a"))
         pen.setWidthF(0.75)
         p.setPen(pen)
@@ -1613,12 +1759,55 @@ class KoreaMapCanvas(QWidget):
                     feature_path.closeSubpath()
             p.drawPath(feature_path)
 
+        # Clip all manual strokes to the actual national land polygons, not rectangular map bounds.
+        p.save()
+        p.setClipPath(self.country_clip_path())
+        for stroke in self.strokes:
+            self.draw_stroke(p, stroke)
+        if self.active_stroke:
+            self.draw_stroke(p, self.active_stroke)
+        p.restore()
+
         p.setPen(QColor("#aeb5a8"))
         p.setFont(QFont("Malgun Gothic", 9, QFont.Weight.DemiBold))
         p.drawText(self.rect().adjusted(0, 0, 0, -8),
                    Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
                    "국가데이터처 SGIS · 2025년 2분기 시군구 경계")
         p.end()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            pos = self.widget_to_norm(event.position())
+            if pos is not None:
+                self.active_stroke = {
+                    "mode": self.tool,
+                    "width": round(self.brush_px / max(1, self.map_rect()[2]), 6),
+                    "points": [pos]
+                }
+                self.update()
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.active_stroke and (event.buttons() & Qt.MouseButton.LeftButton):
+            pos = self.widget_to_norm(event.position())
+            if pos is not None:
+                self.active_stroke["points"].append(pos)
+                self.update()
+                event.accept()
+                return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.active_stroke:
+            self.strokes.append(self.active_stroke)
+            self.active_stroke = None
+            self.save_strokes()
+            self.update()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
 
 class SettingsPage(QWidget):

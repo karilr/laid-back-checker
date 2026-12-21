@@ -33,3 +33,8 @@ The cold and condensation modules use simplified reference heuristics, not valid
 - 7차 이후: 장비 입력 다이얼로그와 장비 관리자 호출부 연결 오류 수정.
 - 혹한기 시뮬레이터 진입 시 장비 목록을 다시 불러오도록 개선.
 - 현재 단계는 소스 정적 점검이며, PySide6 GUI 런타임 검증은 Windows 빌드 후 진행해야 합니다.
+
+
+### Windows 아이콘
+- `assets/app_icon.ico`를 PyInstaller `--icon` 입력으로 사용하여 EXE 파일 탐색기 아이콘에 적용합니다.
+- 같은 삼각형 아이콘을 Qt 창과 작업표시줄에도 지정합니다.
