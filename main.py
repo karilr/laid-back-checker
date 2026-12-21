@@ -257,15 +257,32 @@ class GearManager(QWidget):
 
     def load_data(self):
         try:
+            if not self.save_path.exists():
+                self.items = self.default_gear_items()
+                self.save_data()
+                return
             if self.save_path.exists():
                 data = json.loads(self.save_path.read_text(encoding="utf-8"))
                 if isinstance(data, dict) and isinstance(data.get("gear_items", []), list):
                     self.items = [item for item in data.get("gear_items", [])
                                   if isinstance(item, dict)]
+                    if not self.items and not data.get("gear_items"):
+                        self.items = self.default_gear_items()
+                        data["gear_items"] = self.items
+                        self.save_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
                 else:
-                    self.items = []
+                    self.items = self.default_gear_items()
         except Exception:
-            self.items = []
+            self.items = self.default_gear_items()
+
+    @staticmethod
+    def default_gear_items():
+        return [
+            {"name":"텐트 (스펙 입력)","category":"텐트","weight_g":0,"spec":"","note":"기본 항목입니다. 실제 제품명·무게·계절을 입력해 주세요.","packed":False,"season":"3계절"},
+            {"name":"침낭 (스펙 입력)","category":"침낭","weight_g":0,"spec":"","note":"기본 항목입니다. 실제 제품명과 Comfort / Limit / Extreme 온도를 입력해 주세요.","packed":False},
+            {"name":"매트 (스펙 입력)","category":"매트","weight_g":0,"spec":"","note":"기본 항목입니다. 실제 제품명과 R-value를 입력해 주세요.","packed":False},
+            {"name":"배낭 (스펙 입력)","category":"배낭","weight_g":0,"spec":"","note":"기본 항목입니다. 실제 제품명과 용량을 입력해 주세요.","packed":False},
+        ]
 
     def save_data(self):
         self.save_path.parent.mkdir(parents=True, exist_ok=True)
@@ -425,7 +442,7 @@ class ColdSimulator(QWidget):
         form1.addRow("추위 민감도",self.sensitivity); form1.addRow("침낭",self.bag); form1.addRow("매트",self.mat)
         ll.addLayout(form1)
         self.refresh_gear_choices()
-        privacy=QLabel("키·몸무게는 초기 실험용 개인 지수에만 반영됩니다. 실제 체온이나 저체온 위험을 예측하는 값은 아닙니다.")
+        privacy=QLabel("키·몸무게는 초기 실험용 개인 지수에만 반영되며, 실제 체온이나 저체온 위험을 예측하지 않습니다.\n판정은 베이스레이어 등 방한 의류를 갖춰 입고, 침낭·매트를 정상적으로 사용한다는 가정의 참고값입니다. 의류 구성·젖음·개인차에 따라 실제 체감은 달라집니다.")
         privacy.setObjectName("mutedLabel"); privacy.setWordWrap(True); ll.addWidget(privacy)
         ll.addStretch(1)
 
@@ -542,21 +559,25 @@ class ColdSimulator(QWidget):
         d_r_for_index=d_r if d_r is not None else 0.0
         index=w_t*(d_t/10.0)+w_r*d_r_for_index+w_b*b_n+w_s*sensitivity
 
-        if t >= comfort:
-            verdict="기본 침낭 등급상 참고 범위"
-            explanation="예상 최저 기온이 Comfort 등급보다 낮지 않습니다. 개인차와 실제 환경에 따라 숙면 여부는 달라집니다."
-        elif limit is not None and t >= limit:
-            verdict="주의 필요"
-            explanation="Comfort보다 낮고 Limit 범위에 해당합니다. Limit는 편안한 수면 기준이 아니므로 보온 여유를 확보하세요."
-        else:
-            verdict="보온 부족 가능성"
-            explanation="예상 최저 기온이 입력한 Limit보다 낮거나 Limit 정보가 없습니다. 더 따뜻한 장비와 추가 보온 대책을 고려하세요."
-
-        if limit is not None and t < limit:
-            explanation += " Limit 아래의 조건입니다."
+        # Comfort temperature is an inclusive threshold: ambient == Comfort is "적합".
+        # A warmer ambient temperature does not increase the bag's certified rating;
+        # "매우 편안" is only a UI guidance band, not a guarantee.
+        comfort_margin = t - comfort
         if extreme is not None and t <= extreme:
-            verdict="위험 경고"
-            explanation += " Extreme 등급 이하입니다. 이 조건에서 사용을 권장하지 않으며, 즉시 더 안전한 보온·대피 대책이 필요합니다."
+            verdict = "부적합"
+            explanation = "예상 최저 기온이 침낭 Extreme 등급 이하입니다. 이 조건에서 사용을 권장하지 않습니다. 더 안전한 보온 장비와 실내 대피 계획을 마련하세요."
+        elif comfort_margin >= 5.0:
+            verdict = "매우 편안"
+            explanation = "예상 최저 기온이 침낭 Comfort 기준보다 5°C 이상 높습니다. 침낭 온도 등급상 여유가 있는 조건이지만 실제 수면의 편안함을 보장하지는 않습니다."
+        elif comfort_margin >= 0:
+            verdict = "적합"
+            explanation = f"예상 최저 기온({t:g}°C)이 침낭 Comfort({comfort:g}°C)와 같거나 더 높습니다. Comfort와 정확히 같은 온도도 '적합'으로 표시합니다. 개인차와 매트·의류·바람·습도에 따라 체감은 달라집니다."
+        elif limit is not None and t >= limit:
+            verdict = "주의 필요"
+            explanation = "예상 최저 기온이 Comfort보다 낮지만 Limit 이상입니다. Limit는 편안한 수면 기준이 아니므로 보온 여유를 확보하고 대체 대피 계획을 준비하세요."
+        else:
+            verdict = "부적합"
+            explanation = "예상 최저 기온이 입력한 Limit보다 낮거나 Limit 정보가 없습니다. 현재 장비 조합은 권장하기 어렵습니다. 더 따뜻한 장비와 대체 대피 계획을 마련하세요."
 
         cautions=[]
         if sensitivity>=3: cautions.append("추위 민감도 높음")
@@ -610,27 +631,138 @@ class ColdSimulator(QWidget):
             "검증된 체온 예측식이나 의학적 안전 판정이 아닙니다. 가중치와 기준 R_ref=4.0은 "
             "현장 데이터로 보정되지 않은 임시값입니다. 매트 R-value는 침낭 온도 등급에 단순 가감하지 않고 "
             "별도 단열 변수로 취급합니다. 키·몸무게만으로 체지방·근육량·혈액순환·대사량을 알 수 없습니다. "
-            "Limit는 주의 기준, Extreme은 건강상 위험 경고이며 사용 권장 온도가 아닙니다."
+            "Limit는 주의 기준, Extreme은 건강상 위험 경고이며 사용 권장 온도가 아닙니다. 판정은 베이스레이어 등 방한 의류를 갖춰 입었다는 가정이며, 옷을 덜 입거나 젖은 경우에는 보온 성능이 크게 달라집니다."
         )
 
-        dlg=QDialog(self); dlg.setWindowTitle("분석 결과"); dlg.setMinimumWidth(620)
-        lay=QVBoxLayout(dlg)
-        tag=QLabel("LAID-BACK COLD INDEX · 초기 실험 모델"); tag.setObjectName("eyebrow")
-        v=QLabel(verdict); v.setObjectName("detailTitle")
-        msg=QLabel(explanation); msg.setWordWrap(True); msg.setObjectName("moduleDesc")
-        det=QLabel(details); det.setWordWrap(True)
-        warn=QLabel(warning); warn.setWordWrap(True); warn.setObjectName("mutedLabel")
-        lay.addWidget(tag); lay.addWidget(v); lay.addWidget(msg); lay.addWidget(det)
-        lay.addWidget(personal_title); lay.addWidget(personal_label); lay.addWidget(warn)
-        save=QPushButton("실제 캠핑 후 체감 기록하기")
+        dlg = QDialog(self)
+        dlg.setWindowTitle("혹한기 분석 결과")
+        dlg.setMinimumSize(760, 650)
+        dlg.resize(820, 760)
+        dlg.setStyleSheet("""
+            QDialog { background: #171c18; color: #e8e9df; }
+            QFrame#resultCard { background: #222a23; border: 1px solid #39443a; border-radius: 12px; }
+            QLabel#resultEyebrow { color: #aab69b; font-size: 10px; letter-spacing: 2px; }
+            QLabel#resultTitle { color: #f1f1e8; font-size: 27px; font-weight: 700; }
+            QLabel#resultBody { color: #d0d4c9; font-size: 13px; }
+            QLabel#metricLabel { color: #aab69b; font-size: 11px; }
+            QLabel#metricValue { color: #f1f1e8; font-size: 19px; font-weight: 700; }
+            QLabel#sectionTitle { color: #e6e9dd; font-size: 15px; font-weight: 700; }
+            QLabel#finePrint { color: #aeb5a8; font-size: 11px; }
+            QPushButton { min-height: 34px; padding: 4px 12px; }
+        """)
+        root = QVBoxLayout(dlg)
+        root.setContentsMargins(18, 18, 18, 18)
+        root.setSpacing(12)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        content = QWidget()
+        body = QVBoxLayout(content)
+        body.setContentsMargins(2, 2, 8, 2)
+        body.setSpacing(12)
+
+        hero = QFrame()
+        hero.setObjectName("resultCard")
+        hl = QVBoxLayout(hero)
+        hl.setContentsMargins(20, 18, 20, 18)
+        hl.setSpacing(9)
+        tag = QLabel("LAID-BACK CHECKER  /  COLD SIMULATOR")
+        tag.setObjectName("resultEyebrow")
+        v = QLabel(verdict)
+        v.setObjectName("resultTitle")
+        msg = QLabel(explanation)
+        msg.setObjectName("resultBody")
+        msg.setWordWrap(True)
+        hl.addWidget(tag)
+        hl.addWidget(v)
+        hl.addWidget(msg)
+        body.addWidget(hero)
+
+        metrics = QFrame()
+        metrics.setObjectName("resultCard")
+        ml = QHBoxLayout(metrics)
+        ml.setContentsMargins(16, 14, 16, 14)
+        ml.setSpacing(12)
+        def add_metric(label_text, value_text):
+            cell = QFrame()
+            cell_l = QVBoxLayout(cell)
+            cell_l.setContentsMargins(4, 2, 4, 2)
+            cell_l.setSpacing(5)
+            label = QLabel(label_text); label.setObjectName("metricLabel")
+            value = QLabel(value_text); value.setObjectName("metricValue")
+            cell_l.addWidget(label); cell_l.addWidget(value)
+            ml.addWidget(cell, 1)
+        add_metric("예상 최저 기온", f"{t:g} °C")
+        add_metric("침낭 Comfort", f"{comfort:g} °C")
+        add_metric("Comfort 여유", f"{comfort_margin:+.1f} °C")
+        body.addWidget(metrics)
+
+        equipment = QFrame()
+        equipment.setObjectName("resultCard")
+        el = QVBoxLayout(equipment)
+        el.setContentsMargins(18, 14, 18, 14)
+        el.setSpacing(7)
+        et = QLabel("사용 장비 및 온도 등급"); et.setObjectName("sectionTitle")
+        ed = QLabel(
+            f"침낭  {bag.get('name')}\\n"
+            f"Comfort  {comfort:g} °C     ·     Limit  {limit if limit is not None else '미입력'} °C     ·     Extreme  {extreme if extreme is not None else '미입력'} °C\\n"
+            f"매트  {mat_text}"
+        )
+        ed.setObjectName("resultBody"); ed.setWordWrap(True)
+        el.addWidget(et); el.addWidget(ed)
+        body.addWidget(equipment)
+
+        if cautions:
+            caution_card = QFrame(); caution_card.setObjectName("resultCard")
+            cl = QVBoxLayout(caution_card); cl.setContentsMargins(18, 13, 18, 13)
+            ct = QLabel("현장 조건 확인"); ct.setObjectName("sectionTitle")
+            cv = QLabel(" · ".join(cautions)); cv.setObjectName("resultBody"); cv.setWordWrap(True)
+            cl.addWidget(ct); cl.addWidget(cv)
+            body.addWidget(caution_card)
+
+        personal_card = QFrame(); personal_card.setObjectName("resultCard")
+        pl = QVBoxLayout(personal_card); pl.setContentsMargins(18, 13, 18, 13); pl.setSpacing(7)
+        pt = QLabel("개인 기록 기반 보정"); pt.setObjectName("sectionTitle")
+        pv = QLabel(personal_text); pv.setObjectName("finePrint"); pv.setWordWrap(True)
+        pl.addWidget(pt); pl.addWidget(pv)
+        body.addWidget(personal_card)
+
+        details_card = QFrame(); details_card.setObjectName("resultCard")
+        dl = QVBoxLayout(details_card); dl.setContentsMargins(18, 13, 18, 13); dl.setSpacing(7)
+        dt = QLabel("계산 참고 정보"); dt.setObjectName("sectionTitle")
+        dv = QLabel(details); dv.setObjectName("finePrint"); dv.setWordWrap(True)
+        dl.addWidget(dt); dl.addWidget(dv)
+        body.addWidget(details_card)
+
+        note_card = QFrame(); note_card.setObjectName("resultCard")
+        nl = QVBoxLayout(note_card); nl.setContentsMargins(18, 13, 18, 13); nl.setSpacing(6)
+        nt = QLabel("판정 전제 및 주의사항"); nt.setObjectName("sectionTitle")
+        nv = QLabel(
+            "키·몸무게는 초기 실험용 개인 지수에만 반영되며 실제 체온이나 저체온 위험을 예측하지 않습니다.\\n"
+            "이 판정은 베이스레이어 등 방한 의류를 갖춰 입고, 옷과 침낭이 마르며, 침낭·매트를 정상적으로 사용한다는 가정의 참고값입니다.\\n"
+            + warning
+        )
+        nv.setObjectName("finePrint"); nv.setWordWrap(True)
+        nl.addWidget(nt); nl.addWidget(nv)
+        body.addWidget(note_card)
+
+        scroll.setWidget(content)
+        root.addWidget(scroll, 1)
+
+        actions = QHBoxLayout()
+        save = QPushButton("실제 캠핑 후 체감 기록하기")
+        save.setObjectName("primaryButton")
         def save_and_close():
-            before=len(self.records)
-            self.save_record(bag,mat,verdict)
-            if len(self.records)>before:
+            before = len(self.records)
+            self.save_record(bag, mat, verdict)
+            if len(self.records) > before:
                 dlg.accept()
         save.clicked.connect(save_and_close)
-        lay.addWidget(save)
-        close=QPushButton("닫기"); close.clicked.connect(dlg.reject); lay.addWidget(close)
+        close = QPushButton("닫기")
+        close.clicked.connect(dlg.reject)
+        actions.addWidget(save); actions.addWidget(close)
+        root.addLayout(actions)
         dlg.exec()
 
     def load_records(self):
@@ -1149,9 +1281,12 @@ class WeatherCrosscheck(QWidget):
                  ("precipitation","강수량","mm")] if self.rain_mode else all_fields)
         headers=["시간"]
         for model in results:
-            headers += [f"{label} ({unit})" for key,label,unit in fields]
-        if not self.rain_mode:
-            headers += ["평균 기온 (°C)","평균 풍속 (m/s)"]
+            short_name={"ECMWF IFS":"ECMWF", "NOAA GFS":"NOAA", "DWD ICON":"DWD"}.get(model,model)
+            headers += [f"{short_name} · {label} ({unit})" for key,label,unit in fields]
+        if self.rain_mode:
+            headers += ["응답 모델 평균 · 강수확률 (%)", "응답 모델 평균 · 강수량 (mm)"]
+        else:
+            headers += ["응답 모델 평균 · 기온 (°C)","응답 모델 평균 · 풍속 (m/s)"]
         self.table.clear()
         self.table.setColumnCount(len(headers)); self.table.setHorizontalHeaderLabels(headers)
         model_countries={"ECMWF IFS":"유럽","NOAA GFS":"미국","DWD ICON":"독일"}
@@ -1171,18 +1306,20 @@ class WeatherCrosscheck(QWidget):
         self.model_strip_layout.addStretch(1)
         self.table.setColumnWidth(0, 132)
         if self.rain_mode:
-            for col in range(1,len(headers)):
-                self.table.setColumnWidth(col, 112)
+            for col in range(1,len(headers)-2):
+                self.table.setColumnWidth(col, 132)
+            self.table.setColumnWidth(len(headers)-2, 172)
+            self.table.setColumnWidth(len(headers)-1, 150)
         else:
             for col in range(1,len(headers)-2):
-                self.table.setColumnWidth(col, 104)
-            self.table.setColumnWidth(len(headers)-2, 112)
-            self.table.setColumnWidth(len(headers)-1, 112)
+                self.table.setColumnWidth(col, 126)
+            self.table.setColumnWidth(len(headers)-2, 150)
+            self.table.setColumnWidth(len(headers)-1, 150)
         self.table.setRowCount(len(selected_times))
         for r,stamp in enumerate(selected_times):
             dt=datetime.fromisoformat(stamp)
             self.table.setItem(r,0,QTableWidgetItem(dt.strftime("%m/%d %H:%M")))
-            temps=[]; winds=[]
+            temps=[]; winds=[]; rain_probs=[]; rain_amounts=[]
             for c,(model,data) in enumerate(results.items()):
                 h=data.get("hourly",{})
                 idx=model_indexes[model].get(stamp)
@@ -1191,17 +1328,22 @@ class WeatherCrosscheck(QWidget):
                     value=arr[idx] if isinstance(arr,list) and idx is not None and idx<len(arr) else None
                     if key=="temperature_2m" and isinstance(value,(int,float)): temps.append(value)
                     if key=="wind_speed_10m" and isinstance(value,(int,float)): winds.append(value)
+                    if key=="precipitation_probability" and isinstance(value,(int,float)): rain_probs.append(value)
+                    if key=="precipitation" and isinstance(value,(int,float)): rain_amounts.append(value)
                     text=f"{value:.1f}" if isinstance(value,(int,float)) else "--"
                     self.table.setItem(r,1+c*len(fields)+j,QTableWidgetItem(text))
-            if not self.rain_mode:
+            if self.rain_mode:
+                self.table.setItem(r,len(headers)-2,QTableWidgetItem("--" if not rain_probs else f"{sum(rain_probs)/len(rain_probs):.1f}"))
+                self.table.setItem(r,len(headers)-1,QTableWidgetItem("--" if not rain_amounts else f"{sum(rain_amounts)/len(rain_amounts):.2f}"))
+            else:
                 self.table.setItem(r,len(headers)-2,QTableWidgetItem("--" if not temps else f"{sum(temps)/len(temps):.1f}"))
                 self.table.setItem(r,len(headers)-1,QTableWidgetItem("--" if not winds else f"{sum(winds)/len(winds):.1f}"))
         view_name = "시간별 강수 비교" if self.rain_mode else "전체 기상 비교"
         self.status.setText(f"{requested_name} · {view_name} · 선택 날짜 {start:%Y-%m-%d} 04:00 ~ {end:%m-%d} 04:00 · 모델 {len(results)}개 응답"+(f" · 일부 실패: {errors}" if errors else ""))
         if self.rain_mode:
-            self.source.setText("강수확률(%)과 시간당 강수량(mm) 비교 · Open-Meteo (CC BY 4.0). 시간별 예보이며 초단기 실황·10분 예측은 아닙니다.")
+            self.source.setText("모델별 강수 예보를 각각 표시하고, 응답한 모델만 산술평균합니다. 평균은 별도 관측값이나 제4의 예보가 아닙니다. Open-Meteo · 시간별 예보.")
         else:
-            self.source.setText("자료 출처: Open-Meteo (CC BY 4.0). ECMWF·NOAA·DWD 모델 결과를 Open-Meteo에서 조회합니다. 모델별 예측은 서로 다르며 평균은 응답 모델만 계산합니다.")
+            self.source.setText("자료 제공: Open-Meteo (CC BY 4.0) · 예보 모델: ECMWF IFS(유럽), NOAA GFS(미국), DWD ICON(독일). 각 모델은 서로 다른 예측을 냅니다.")
 
 
 
