@@ -1,4 +1,4 @@
-"""Laid-back Checker v0.1 — desktop app shell."""
+"""Laid-back Checker v0.1.1 — desktop app shell."""
 import sys
 import json
 import re
@@ -11,7 +11,7 @@ import shutil
 from pathlib import Path
 from datetime import datetime
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, Property, QStandardPaths, Signal
-from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPolygonF, QFont, QDesktopServices, QPainterPath, QPen
+from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPolygonF, QFont, QDesktopServices, QPainterPath, QPen, QIcon
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton,
     QVBoxLayout, QHBoxLayout, QStackedWidget, QSizePolicy, QGraphicsOpacityEffect,
@@ -22,8 +22,7 @@ from PySide6.QtCore import QPointF, QUrl, QDate
 from korea_map_data import DATA_B64 as KOREA_MAP_DATA_B64
 
 APP_NAME = "Laid-back Checker"
-VERSION = "v0.1"
-
+VERSION = "v0.1.1"
 NAV_ITEMS = [
     ("⌂", "홈"),
     ("◷", "날씨 교차분석"),
@@ -176,9 +175,15 @@ class GearManager(QWidget):
         subtitle.setObjectName("moduleDesc")
         titles.addWidget(eyebrow); titles.addWidget(title); titles.addWidget(subtitle)
         header.addLayout(titles); header.addStretch(1)
+        self.save_set_btn = QPushButton("세트 저장하기")
+        self.load_set_btn = QPushButton("세트 불러오기")
+        self.save_set_btn.clicked.connect(self.save_gear_set)
+        self.load_set_btn.clicked.connect(self.load_gear_set)
         add_btn = QPushButton("+ 장비 추가")
         add_btn.setObjectName("primaryButton")
         add_btn.clicked.connect(self.add_item)
+        header.addWidget(self.save_set_btn, alignment=Qt.AlignmentFlag.AlignBottom)
+        header.addWidget(self.load_set_btn, alignment=Qt.AlignmentFlag.AlignBottom)
         header.addWidget(add_btn, alignment=Qt.AlignmentFlag.AlignBottom)
         outer.addLayout(header)
 
@@ -343,6 +348,89 @@ class GearManager(QWidget):
         self.items[index]["packed"] = state == Qt.CheckState.Checked.value
         self.save_data()
         self.refresh_list()
+
+    def gear_sets_dir(self):
+        folder = self.save_path.parent / "gear_sets"
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    def save_gear_set(self):
+        name, ok = QInputDialog.getText(self, "장비 세트 저장", "저장할 이름을 입력하세요:")
+        if not ok:
+            return
+        name = name.strip()
+        if not name:
+            QMessageBox.information(self, "이름 필요", "장비 세트 이름을 입력해 주세요.")
+            return
+        safe_name = re.sub(r'[\\\\/:*?"<>|]', "_", name).strip(" .")
+        if not safe_name:
+            QMessageBox.information(self, "이름 확인", "파일 이름으로 사용할 수 없는 이름입니다.")
+            return
+        target = self.gear_sets_dir() / f"{safe_name}.json"
+        if target.exists():
+            answer = QMessageBox.question(self, "덮어쓰기 확인",
+                f'"{name}" 세트가 이미 있습니다. 덮어쓸까요?',
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        try:
+            payload = {"name": name, "saved_at": datetime.now().isoformat(timespec="seconds"),
+                       "gear_items": self.items}
+            target.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            QMessageBox.information(self, "저장 완료", f'"{name}" 장비 세트를 저장했습니다.')
+        except Exception as e:
+            QMessageBox.critical(self, "저장 실패", str(e))
+
+    def load_gear_set(self):
+        folder = self.gear_sets_dir()
+        files = sorted(folder.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True)
+        if not files:
+            QMessageBox.information(self, "저장된 세트 없음", "먼저 장비 관리에서 세트를 저장해 주세요.")
+            return
+        names = []
+        mapping = {}
+        for file in files:
+            try:
+                payload = json.loads(file.read_text(encoding="utf-8"))
+                name = str(payload.get("name") or file.stem)
+            except Exception:
+                name = file.stem
+            display = name
+            suffix = 2
+            while display in mapping:
+                display = f"{name} ({suffix})"
+                suffix += 1
+            names.append(display)
+            mapping[display] = file
+        selected, ok = QInputDialog.getItem(self, "장비 세트 불러오기",
+                                             "적용할 세트를 선택하세요:", names, 0, False)
+        if not ok or not selected:
+            return
+        try:
+            payload = json.loads(mapping[selected].read_text(encoding="utf-8"))
+            items = payload.get("gear_items")
+            if not isinstance(items, list) or not all(isinstance(x, dict) for x in items):
+                raise ValueError("장비 세트 파일 형식이 올바르지 않습니다.")
+            answer = QMessageBox.question(self, "현재 장비 목록 교체",
+                "선택한 세트로 현재 장비 목록을 교체할까요?\\n현재 목록은 자동 저장되어 덮어써집니다.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            self.items = items
+            self.selected_index = 0 if self.items else None
+            self.save_data()
+            self.refresh_list()
+            if self.selected_index is None:
+                self.detail_name.setText("장비를 선택하세요")
+                self.detail_category.setText("왼쪽 목록에서 장비를 누르면 상세 정보가 표시됩니다.")
+                self.detail_weight.setText(""); self.detail_spec.setText(""); self.detail_note.setText("")
+                self.edit_btn.setEnabled(False); self.delete_btn.setEnabled(False)
+            QMessageBox.information(self, "불러오기 완료",
+                                    f'"{selected}" 장비 세트를 적용했습니다.')
+        except Exception as e:
+            QMessageBox.critical(self, "불러오기 실패", str(e))
 
     def add_item(self):
         dialog = GearDialog(parent=self)
@@ -1293,9 +1381,11 @@ class WeatherCrosscheck(QWidget):
             models = list(results)
             fields = [("precipitation_probability", "강수확률", "%"), ("precipitation", "강수량", "mm")]
             headers = ["시간"]
+            short_names = {"ECMWF IFS": "ECMWF", "NOAA GFS": "NOAA", "DWD ICON": "DWD"}
             for model in models:
-                headers.extend([f"{countries.get(model, model)} · {label} ({unit})" for key, label, unit in fields])
-            headers.extend(["모델 평균 · 강수확률 (%)", "모델 평균 · 강수량 (mm)"])
+                short = short_names.get(model, model)
+                headers.extend([f"{short} 확률(%)", f"{short} 강수량(mm)"])
+            headers.extend(["평균 확률(%)", "평균 강수량(mm)"])
             self.model_pick.setEnabled(False)
         else:
             model = self.model_pick.currentData()
@@ -1325,9 +1415,18 @@ class WeatherCrosscheck(QWidget):
                 self.table.setItem(row, len(headers)-2, QTableWidgetItem("—" if not probs else f"{sum(probs)/len(probs):.1f}"))
                 self.table.setItem(row, len(headers)-1, QTableWidgetItem("—" if not amounts else f"{sum(amounts)/len(amounts):.2f}"))
         header = self.table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        header.setMinimumSectionSize(92)
-        self.table.setColumnWidth(0, 150)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setMinimumSectionSize(105 if self.rain_mode else 92)
+        header.setDefaultSectionSize(126 if self.rain_mode else 112)
+        header.setStretchLastSection(False)
+        self.table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.table.setWordWrap(False)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.table.setColumnWidth(0, 118 if self.rain_mode else 150)
+        if self.rain_mode:
+            for col in range(1, len(headers)):
+                self.table.setColumnWidth(col, 132)
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(44)
         self.table.setAlternatingRowColors(False)
@@ -1396,9 +1495,12 @@ class RestrictionMap(QWidget):
         self.detail_title = QLabel("대한민국")
         self.detail_title.setObjectName("detailTitle")
         self.detail = QLabel(
-            "법적 야영 금지구역 데이터는 아직 내장되어 있지 않습니다. "
-            "전국 시군구 경계는 국가데이터처 SGIS 2025년 2분기 자료를 사용하며, 현재 모든 구역은 확인 자료 없음(회색)으로 표시됩니다. 공식 법령·고시와 공간 경계가 확인된 구역만 "
-            "추후 빨간색으로 표시합니다."
+            "빨간색 적용 대상: 자연공원(지정 야영장 외 금지 구역), 상수원보호구역, "
+            "국·공립 수목원, 국가·지방정원, 도시공원, 공공주차장 중 야영 자체가 법적으로 금지되고 "
+            "공간 경계까지 확인된 곳입니다.\n\n"
+            "현재 내장된 SGIS 자료는 시군구 행정경계이므로 위 시설·보호구역의 세부 경계를 대신하지 않습니다. "
+            "따라서 현재는 모든 구역을 회색으로 표시합니다. 각 대상의 공식 공간자료와 금지 범위를 검증한 뒤에만 "
+            "해당 폴리곤을 빨간색으로 바꿉니다."
         )
         self.detail.setWordWrap(True)
         self.detail.setObjectName("mutedLabel")
@@ -1409,9 +1511,11 @@ class RestrictionMap(QWidget):
         source_title.setObjectName("panelTitle")
         sl.addWidget(source_title)
         for label, url in [
-            ("국가데이터처 SGIS 경계 자료", "https://www.data.go.kr/data/15129688/fileData.do"),
+            ("국가데이터처 SGIS 행정경계", "https://www.data.go.kr/data/15129688/fileData.do"),
+            ("국립공원공단 공원경계 자료", "https://www.data.go.kr/data/15017313/fileData.do"),
+            ("전국 도시공원 표준데이터", "https://www.data.go.kr/data/15012890/standard.do"),
+            ("전국 주차장 표준데이터", "https://www.data.go.kr/data/15012896/standard.do"),
             ("산림공간정보서비스", "https://map.forest.go.kr/"),
-            ("산림청 입산통제 안내", "https://hiking.kworks.co.kr/new_intro.aspx"),
         ]:
             button = QPushButton(label)
             button.setObjectName("secondaryButton")
@@ -1423,8 +1527,8 @@ class RestrictionMap(QWidget):
 
         sl.addStretch(1)
         note = QLabel(
-            "빨간색은 단순 입산통제·탐방로 통제가 아니라 야영 자체가 법적으로 금지된 구역에만 사용합니다. "
-            "지도에 표시가 없다고 야영이 허용된다는 뜻은 아닙니다."
+            "취사·화기만 제한되는 곳, 입산통제·탐방로 폐쇄 구역은 빨간색 대상에서 제외합니다. "
+            "공식 공간 경계가 확인되지 않은 곳도 회색으로 남깁니다. 지도에 표시가 없다고 야영이 허용된다는 뜻은 아닙니다."
         )
         note.setWordWrap(True)
         note.setObjectName("mutedLabel")
@@ -1521,7 +1625,7 @@ class SettingsPage(QWidget):
         outer.addWidget(eyebrow); outer.addWidget(title); outer.addWidget(desc)
         panel=QFrame(); panel.setObjectName("gearPanel"); lay=QVBoxLayout(panel); lay.setContentsMargins(20,18,20,18); lay.setSpacing(12)
         h=QLabel("개인 데이터 관리"); h.setObjectName("panelTitle"); lay.addWidget(h)
-        note=QLabel("장비 목록, 즐겨찾기, 개인 기록은 이 컴퓨터에 저장됩니다. 백업 파일을 안전한 위치에 보관하세요.")
+        note=QLabel("장비 변경과 개인 기록은 자동으로 이 컴퓨터에 저장됩니다. 이 메뉴의 백업은 다른 PC로 옮기거나 재설치에 대비해 별도 파일로 보관하는 기능입니다.")
         note.setWordWrap(True); note.setObjectName("mutedLabel"); lay.addWidget(note)
         row=QHBoxLayout(); backup=QPushButton("데이터 백업"); restore=QPushButton("백업 복원")
         delete=QPushButton("개인 데이터 삭제")
@@ -1620,6 +1724,9 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} {VERSION}")
+        icon_path = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets" / "app_icon.ico"
+        if icon_path.exists():
+            self.setWindowIcon(QIcon(str(icon_path)))
         self.resize(1280, 800)
         self.setMinimumSize(1024, 680)
         self.current_index = 0
@@ -1650,7 +1757,7 @@ class MainWindow(QMainWindow):
             self.nav_buttons.append(btn)
             side_layout.addWidget(btn)
         side_layout.addStretch(1)
-        version = QLabel("v0.1")
+        version = QLabel("v0.1.1")
         version.setObjectName("sideVersion")
         version.setAlignment(Qt.AlignmentFlag.AlignCenter)
         side_layout.addWidget(version)
@@ -1724,7 +1831,7 @@ class MainWindow(QMainWindow):
         brand.setObjectName("brand")
         top.addWidget(brand)
         top.addStretch(1)
-        ver = QLabel("VERSION 0.1")
+        ver = QLabel("VERSION 0.1.1")
         ver.setObjectName("versionTag")
         top.addWidget(ver)
         layout.addLayout(top)
@@ -1824,6 +1931,9 @@ class MainWindow(QMainWindow):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    icon_path = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets" / "app_icon.ico"
+    if icon_path.exists():
+        app.setWindowIcon(QIcon(str(icon_path)))
     window = MainWindow()
     window.show()
     sys.exit(app.exec())

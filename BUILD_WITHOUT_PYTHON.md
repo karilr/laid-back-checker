@@ -13,7 +13,7 @@ GitHub의 Windows 빌드 서버가 Python과 필요한 패키지를 설치하고
 4. 업로드가 끝나면 저장소의 `Actions` 탭을 엽니다.
 5. `Build Windows EXE` 작업을 선택하고 `Run workflow`를 누릅니다.
 6. 작업이 초록색 체크로 끝나면 실행 기록 아래 `Artifacts`에서
-   `Laid-back-Checker-Windows-v0.1`을 다운로드합니다.
+   `Laid-back-Checker-Windows-v0.1.1`을 다운로드합니다.
 7. ZIP을 풀고 `Laid-back Checker.exe`를 실행합니다.
 
 ## 참고

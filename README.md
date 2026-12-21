@@ -1,4 +1,4 @@
-# Laid-back Checker v0.1
+# Laid-back Checker v0.1.1.1
 
 Windows desktop toolkit for camping and backpacking.
 
@@ -14,10 +14,10 @@ Windows desktop toolkit for camping and backpacking.
 The app stores personal data in the operating system's application-data directory as `my_save.json`. It is not uploaded by the app. Weather requests send the selected place's latitude/longitude and forecast parameters to Open-Meteo. No account or API key is required for the free non-commercial service; follow Open-Meteo attribution and terms when distributing.
 
 ## Build on GitHub Actions
-Push the project to the `main` branch or manually run **Build Windows EXE** from the Actions tab. Download the artifact named `Laid-back-Checker-Windows-v0.1` after the workflow succeeds.
+Push the project to the `main` branch or manually run **Build Windows EXE** from the Actions tab. Download the artifact named `Laid-back-Checker-Windows-v0.1.1.1` after the workflow succeeds.
 
 ## Limitations
-The cold and condensation modules use simplified reference heuristics, not validated physiological or fabric-condensation models. Forecast model availability and coverage may vary. The restriction map uses SGIS administrative boundaries simplified by 100 m for display. It currently contains no verified legal camping-ban polygons and must not be used as legal confirmation of camping permission.
+The cold and condensation modules use simplified reference heuristics, not validated physiological or fabric-condensation models. Forecast model availability and coverage may vary. The restriction map uses SGIS administrative boundaries simplified by 100 m for display. Red is reserved for legally prohibited camping areas whose exact official spatial boundaries are verified (including applicable natural-park, water-source protection, public arboretum/garden, urban-park, and public-parking layers). The current package does not yet contain those verified prohibition polygons, so all regions remain gray. Excludes fire/cooking-only restrictions and trail/access closures.
 
 
 ## 통합 작업 메모
@@ -25,7 +25,7 @@ The cold and condensation modules use simplified reference heuristics, not valid
 - 날씨 조회는 선택 장소의 고도를 API 요청에 전달하고, 시간별 기온·바람·강수·습도·적설을 표시합니다.
 - 개인 데이터 백업/복원은 `my_save.json` 전체를 대상으로 합니다.
 - 혹한기 판정은 침낭 Comfort/Limit와 환경 조건을 비교하는 참고 도구이며, 체온·저체온증 예측 모델이 아닙니다.
-- 야영 제한 지도는 국가데이터처 SGIS 2025년 2분기 시군구 경계 252개를 내장합니다. 법적 야영 금지구역 데이터는 아직 없어 모든 구역을 회색으로 표시합니다.
+- 야영 제한 지도는 국가데이터처 SGIS 2025년 2분기 시군구 경계 252개를 내장합니다. 법적 야영 금지와 정확한 공간 경계가 모두 확인된 곳만 빨간색 대상이며, 현재 해당 금지 폴리곤은 아직 내장되지 않아 모든 구역은 회색입니다. 화기·취사만 제한되거나 입산·탐방로가 통제된 곳은 제외합니다.
 - PySide6 런타임 GUI 검증은 별도 Windows 빌드 환경에서 수행해야 합니다.
 
 
