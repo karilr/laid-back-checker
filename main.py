@@ -3,13 +3,15 @@ import sys
 import json
 import re
 import math
+import base64
+import zlib
 import urllib
 import urllib.parse
 import shutil
 from pathlib import Path
 from datetime import datetime
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, Property, QStandardPaths, Signal
-from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPolygonF, QFont, QDesktopServices
+from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPolygonF, QFont, QDesktopServices, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton,
     QVBoxLayout, QHBoxLayout, QStackedWidget, QSizePolicy, QGraphicsOpacityEffect,
@@ -17,6 +19,7 @@ from PySide6.QtWidgets import (
     QCheckBox, QMessageBox, QFileDialog, QScrollArea, QSplitter, QTableWidget, QTableWidgetItem, QHeaderView, QDialogButtonBox, QInputDialog, QDateEdit
 )
 from PySide6.QtCore import QPointF, QUrl, QDate
+from korea_map_data import DATA_B64 as KOREA_MAP_DATA_B64
 
 APP_NAME = "Laid-back Checker"
 VERSION = "v0.1"
@@ -593,20 +596,15 @@ class ColdSimulator(QWidget):
         else:
             r_explain=f"매트 단열 부족도 D_R = max(0, (4.0 - {r_mat:g}) / 4.0) = {d_r:.3f} (R_ref=4.0 가정)"
         details=(
-            f"침낭: {bag.get('name')}\\n"
-            f"Comfort / Limit / Extreme: {comfort} / {limit if limit is not None else '미입력'} / {extreme if extreme is not None else '미입력'} °C\\n"
-            f"예상 최저 기온: {t:g} °C\\n"
-            f"매트: {mat_text}\\n\\n"
-            f"① 침낭 온도 여유 D_T = max(0, Comfort - T_ambient) = {d_t:.2f} °C\\n"
-            f"② {r_explain}\\n"
-            f"③ 신체 표면적 A = 0.02350 × H^0.42246 × W^0.51456 = {area:.3f} m²\\n"
-            f"   B=A/W={b:.5f}, 정규화 B_n={b_n:+.5f} (기준 170cm / 70kg)\\n"
-            f"④ 추위 민감도 S = {sensitivity} (0~4)\\n\\n"
-            f"잠정 지수 I = w_T(D_T/10) + w_R D_R + w_B B_n + w_S S = {index:.3f}\\n"
-            f"현재는 w_T=w_R=w_B=w_S=1.0인 임시 계수입니다."
+            "앱 자체 참고 지수는 침낭 온도 여유, 매트 단열, 체형 보정, 추위 민감도를 함께 살펴봅니다.\n"
+            f"체표면적 추정치: {area:.2f} m²  ·  체중 대비 표면적 지표: {b:.4f}\n"
+            f"침낭 온도 여유: {d_t:.1f}°C  ·  매트 R-value: {r_mat:g}" if r_mat is not None else
+            "앱 자체 참고 지수는 침낭 온도 여유, 매트 단열, 체형 보정, 추위 민감도를 함께 살펴봅니다.\n"
+            f"체표면적 추정치: {area:.2f} m²  ·  체중 대비 표면적 지표: {b:.4f}\n"
+            f"침낭 온도 여유: {d_t:.1f}°C  ·  매트 R-value 미입력"
         )
         if cautions:
-            explanation += "\\n\\n환경 주의: " + ", ".join(cautions) + "."
+            explanation += "\n\n환경 주의: " + ", ".join(cautions) + "."
         coefficients, calibration_note = self.personal_calibration()
         personal_text = "개인 보정 결과: 아직 표시할 수 없습니다. " + calibration_note
         if coefficients is not None:
@@ -614,11 +612,11 @@ class ColdSimulator(QWidget):
             predicted = coefficients[0] + sum(coefficients[i+1] * features[i] for i in range(4))
             predicted = max(0.0, min(4.0, predicted))
             personal_text = (
-                f"개인 보정 추정 체감 추위: {predicted:.2f} / 4\\n"
-                f"기본 침낭 등급 판정: {verdict}\\n"
+                f"개인 보정 추정 체감 추위: {predicted:.2f} / 4\n"
+                f"기본 침낭 등급 판정: {verdict}\n"
                 f"보정식 계수(절편, D_T, D_R, B_n, S): "
                 + ", ".join(f"{c:.3f}" for c in coefficients)
-                + "\\n" + calibration_note
+                + "\n" + calibration_note
             )
         personal_title = QLabel("개인 기록 기반 보정")
         personal_title.setObjectName("panelTitle")
@@ -705,8 +703,8 @@ class ColdSimulator(QWidget):
         el.setSpacing(7)
         et = QLabel("사용 장비 및 온도 등급"); et.setObjectName("sectionTitle")
         ed = QLabel(
-            f"침낭  {bag.get('name')}\\n"
-            f"Comfort  {comfort:g} °C     ·     Limit  {limit if limit is not None else '미입력'} °C     ·     Extreme  {extreme if extreme is not None else '미입력'} °C\\n"
+            f"침낭  {bag.get('name')}\n"
+            f"Comfort  {comfort:g} °C     ·     Limit  {limit if limit is not None else '미입력'} °C     ·     Extreme  {extreme if extreme is not None else '미입력'} °C\n"
             f"매트  {mat_text}"
         )
         ed.setObjectName("resultBody"); ed.setWordWrap(True)
@@ -730,7 +728,7 @@ class ColdSimulator(QWidget):
 
         details_card = QFrame(); details_card.setObjectName("resultCard")
         dl = QVBoxLayout(details_card); dl.setContentsMargins(18, 13, 18, 13); dl.setSpacing(7)
-        dt = QLabel("계산 참고 정보"); dt.setObjectName("sectionTitle")
+        dt = QLabel("앱 자체 참고 지수"); dt.setObjectName("sectionTitle")
         dv = QLabel(details); dv.setObjectName("finePrint"); dv.setWordWrap(True)
         dl.addWidget(dt); dl.addWidget(dv)
         body.addWidget(details_card)
@@ -739,8 +737,8 @@ class ColdSimulator(QWidget):
         nl = QVBoxLayout(note_card); nl.setContentsMargins(18, 13, 18, 13); nl.setSpacing(6)
         nt = QLabel("판정 전제 및 주의사항"); nt.setObjectName("sectionTitle")
         nv = QLabel(
-            "키·몸무게는 초기 실험용 개인 지수에만 반영되며 실제 체온이나 저체온 위험을 예측하지 않습니다.\\n"
-            "이 판정은 베이스레이어 등 방한 의류를 갖춰 입고, 옷과 침낭이 마르며, 침낭·매트를 정상적으로 사용한다는 가정의 참고값입니다.\\n"
+            "키·몸무게는 초기 실험용 개인 지수에만 반영되며 실제 체온이나 저체온 위험을 예측하지 않습니다.\n"
+            "이 판정은 베이스레이어 등 방한 의류를 갖춰 입고, 옷과 침낭이 마르며, 침낭·매트를 정상적으로 사용한다는 가정의 참고값입니다.\n"
             + warning
         )
         nv.setObjectName("finePrint"); nv.setWordWrap(True)
@@ -1109,13 +1107,26 @@ class WeatherCrosscheck(QWidget):
         self.fav=QPushButton("☆ 즐겨찾기")
         self.rain=QPushButton("강수 비교")
         self.rain.setObjectName("secondaryButton")
+        self.model_pick = QComboBox()
+        self.model_pick.addItem("유럽 예보 · ECMWF", "ECMWF IFS")
+        self.model_pick.addItem("미국 예보 · NOAA", "NOAA GFS")
+        self.model_pick.addItem("독일 예보 · DWD", "DWD ICON")
+        self.model_pick.setMinimumWidth(155)
+        self.model_pick.setToolTip("전체 기상 비교에서 표시할 예보 모델을 선택합니다.")
+        self.cached_results = None
+        self.cached_indexes = None
+        self.cached_times = None
+        self.cached_requested_name = ""
+        self.cached_start = None
+        self.cached_end = None
+        self.model_pick.currentIndexChanged.connect(self.render_cached_forecast)
         self.rain.setToolTip("세 예보 모델의 시간별 강수확률(%)과 강수량(mm)을 비교합니다.")
         self.rain.clicked.connect(self.load_rain_crosscheck)
         self.fetch=QPushButton("예보 불러오기"); self.fetch.setObjectName("primaryButton")
         self.fetch.clicked.connect(self.load_forecast)
         cl.addWidget(QLabel("장소")); cl.addWidget(self.place,1)
         cl.addWidget(QLabel("날짜")); cl.addWidget(self.date_pick)
-        cl.addWidget(self.fav); cl.addWidget(self.rain); cl.addWidget(self.fetch)
+        cl.addWidget(self.fav); cl.addWidget(self.rain); cl.addWidget(self.model_pick); cl.addWidget(self.fetch)
         outer.addWidget(controls)
 
         self.status=QLabel("장소를 선택하고 예보 불러오기를 눌러주세요.")
@@ -1234,239 +1245,269 @@ class WeatherCrosscheck(QWidget):
     def show_forecast(self, results, errors, requested_name, selected_date):
         self.fetch.setEnabled(True)
         if not results:
-            self.status.setText("예보를 가져오지 못했습니다. 인터넷 연결을 확인해 주세요. "+errors)
+            self.status.setText("예보를 가져오지 못했습니다. 인터넷 연결을 확인해 주세요. " + errors)
             return
-        # Validate model payloads first; do not assume the first response is usable.
-        model_indexes={}
-        valid_results={}
-        for model,data in results.items():
-            if not isinstance(data,dict):
+        model_indexes, valid_results = {}, {}
+        for model, data in results.items():
+            if not isinstance(data, dict):
                 continue
-            hourly_data=data.get("hourly")
-            if not isinstance(hourly_data,dict):
+            hourly = data.get("hourly")
+            if not isinstance(hourly, dict) or not isinstance(hourly.get("time"), list):
                 continue
-            model_times=hourly_data.get("time",[])
-            if not isinstance(model_times,list):
-                continue
-            valid_results[model]=data
-            model_indexes[model]={stamp:i for i,stamp in enumerate(model_times)
-                                  if isinstance(stamp,str)}
-        results=valid_results
-        if not results:
-            self.status.setText("모델 응답 형식이 올바르지 않습니다. "+errors)
+            valid_results[model] = data
+            model_indexes[model] = {stamp: i for i, stamp in enumerate(hourly["time"]) if isinstance(stamp, str)}
+        if not valid_results:
+            self.status.setText("모델 응답 형식이 올바르지 않습니다. " + errors)
             return
-        # Show the selected date's local 04:00-to-next-day-04:00 window.
-        times=next(iter(model_indexes.values())).keys()
         from datetime import datetime, timedelta
-        start=datetime.fromisoformat(selected_date).replace(hour=4,minute=0,second=0,microsecond=0)
-        end=start+timedelta(days=1)
-        selected_times=[]
-        for stamp in times:
-            try:
-                dt=datetime.fromisoformat(stamp)
-                if start<=dt<end: selected_times.append(stamp)
-            except Exception:
-                pass
-        selected_times.sort()
-        selected_times=[stamp for stamp in selected_times
-                        if any(stamp in lookup for lookup in model_indexes.values())]
-        if not selected_times:
-            self.status.setText("요청한 시간 범위의 예보 데이터가 없습니다. 다른 시간에 다시 시도해 주세요.")
+        start = datetime.fromisoformat(selected_date).replace(hour=4, minute=0, second=0, microsecond=0)
+        end = start + timedelta(days=1)
+        stamps = sorted({stamp for lookup in model_indexes.values() for stamp in lookup
+                         if start <= datetime.fromisoformat(stamp) < end})
+        if not stamps:
+            self.status.setText("요청한 시간 범위의 예보 데이터가 없습니다.")
             return
-        all_fields=[("temperature_2m","기온","°C"),("wind_speed_10m","풍속","m/s"),
-                    ("wind_gusts_10m","돌풍","m/s"),("precipitation_probability","강수확률","%"),
-                    ("precipitation","강수량","mm"),("relative_humidity_2m","습도","%"),
-                    ("snowfall","적설","cm")]
-        fields=([("precipitation_probability","강수확률","%"),
-                 ("precipitation","강수량","mm")] if self.rain_mode else all_fields)
-        headers=["시간"]
-        for model in results:
-            short_name={"ECMWF IFS":"ECMWF", "NOAA GFS":"NOAA", "DWD ICON":"DWD"}.get(model,model)
-            headers += [f"{short_name} · {label} ({unit})" for key,label,unit in fields]
+        self.cached_results, self.cached_indexes, self.cached_times = valid_results, model_indexes, stamps
+        self.cached_requested_name, self.cached_start, self.cached_end = requested_name, start, end
+        available = list(valid_results)
+        selected = self.model_pick.currentData()
+        if selected not in available:
+            self.model_pick.blockSignals(True)
+            self.model_pick.setCurrentIndex(next((i for i in range(self.model_pick.count())
+                                                  if self.model_pick.itemData(i) in available), 0))
+            self.model_pick.blockSignals(False)
+        self.render_cached_forecast()
+
+    def render_cached_forecast(self, *_):
+        if not self.cached_results or not self.cached_times:
+            return
+        from datetime import datetime
+        results, indexes, stamps = self.cached_results, self.cached_indexes, self.cached_times
+        countries = {"ECMWF IFS": "유럽 예보", "NOAA GFS": "미국 예보", "DWD ICON": "독일 예보"}
+        all_fields = [
+            ("temperature_2m", "기온", "°C"), ("wind_speed_10m", "풍속", "m/s"),
+            ("wind_gusts_10m", "돌풍", "m/s"), ("precipitation_probability", "강수확률", "%"),
+            ("precipitation", "강수량", "mm"), ("relative_humidity_2m", "습도", "%"),
+            ("snowfall", "적설", "cm")]
         if self.rain_mode:
-            headers += ["응답 모델 평균 · 강수확률 (%)", "응답 모델 평균 · 강수량 (mm)"]
+            models = list(results)
+            fields = [("precipitation_probability", "강수확률", "%"), ("precipitation", "강수량", "mm")]
+            headers = ["시간"]
+            for model in models:
+                headers.extend([f"{countries.get(model, model)} · {label} ({unit})" for key, label, unit in fields])
+            headers.extend(["모델 평균 · 강수확률 (%)", "모델 평균 · 강수량 (mm)"])
+            self.model_pick.setEnabled(False)
         else:
-            headers += ["응답 모델 평균 · 기온 (°C)","응답 모델 평균 · 풍속 (m/s)"]
+            model = self.model_pick.currentData()
+            if model not in results:
+                model = next(iter(results))
+            models, fields = [model], all_fields
+            headers = ["시간"] + [f"{label} ({unit})" for key, label, unit in fields]
+            self.model_pick.setEnabled(True)
         self.table.clear()
-        self.table.setColumnCount(len(headers)); self.table.setHorizontalHeaderLabels(headers)
-        model_countries={"ECMWF IFS":"유럽","NOAA GFS":"미국","DWD ICON":"독일"}
-        while self.model_strip_layout.count():
-            item=self.model_strip_layout.takeAt(0)
-            if item.widget(): item.widget().deleteLater()
-        for model in results:
-            model_card=QFrame()
-            model_card.setObjectName("gearPanel")
-            ml=QVBoxLayout(model_card); ml.setContentsMargins(10,5,10,5); ml.setSpacing(1)
-            name_label=QLabel(model); name_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            name_label.setStyleSheet("font-weight:700;")
-            country_label=QLabel(model_countries.get(model,"")); country_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            country_label.setStyleSheet("font-size:10px; color:#9aa397;")
-            ml.addWidget(name_label); ml.addWidget(country_label)
-            self.model_strip_layout.addWidget(model_card,1)
-        self.model_strip_layout.addStretch(1)
-        self.table.setColumnWidth(0, 132)
-        if self.rain_mode:
-            for col in range(1,len(headers)-2):
-                self.table.setColumnWidth(col, 132)
-            self.table.setColumnWidth(len(headers)-2, 172)
-            self.table.setColumnWidth(len(headers)-1, 150)
-        else:
-            for col in range(1,len(headers)-2):
-                self.table.setColumnWidth(col, 126)
-            self.table.setColumnWidth(len(headers)-2, 150)
-            self.table.setColumnWidth(len(headers)-1, 150)
-        self.table.setRowCount(len(selected_times))
-        for r,stamp in enumerate(selected_times):
-            dt=datetime.fromisoformat(stamp)
-            self.table.setItem(r,0,QTableWidgetItem(dt.strftime("%m/%d %H:%M")))
-            temps=[]; winds=[]; rain_probs=[]; rain_amounts=[]
-            for c,(model,data) in enumerate(results.items()):
-                h=data.get("hourly",{})
-                idx=model_indexes[model].get(stamp)
-                for j,(key,label,unit) in enumerate(fields):
-                    arr=h.get(key,[])
-                    value=arr[idx] if isinstance(arr,list) and idx is not None and idx<len(arr) else None
-                    if key=="temperature_2m" and isinstance(value,(int,float)): temps.append(value)
-                    if key=="wind_speed_10m" and isinstance(value,(int,float)): winds.append(value)
-                    if key=="precipitation_probability" and isinstance(value,(int,float)): rain_probs.append(value)
-                    if key=="precipitation" and isinstance(value,(int,float)): rain_amounts.append(value)
-                    text=f"{value:.1f}" if isinstance(value,(int,float)) else "--"
-                    self.table.setItem(r,1+c*len(fields)+j,QTableWidgetItem(text))
+        self.table.setColumnCount(len(headers))
+        self.table.setHorizontalHeaderLabels(headers)
+        self.table.setRowCount(len(stamps))
+        for row, stamp in enumerate(stamps):
+            dt = datetime.fromisoformat(stamp)
+            self.table.setItem(row, 0, QTableWidgetItem(dt.strftime("%m/%d  %H:%M")))
+            probs, amounts = [], []
+            for col, model in enumerate(models):
+                hourly, idx = results[model].get("hourly", {}), indexes[model].get(stamp)
+                for j, (key, label, unit) in enumerate(fields):
+                    values = hourly.get(key, [])
+                    value = values[idx] if isinstance(values, list) and idx is not None and idx < len(values) else None
+                    if key == "precipitation_probability" and isinstance(value, (int, float)): probs.append(value)
+                    if key == "precipitation" and isinstance(value, (int, float)): amounts.append(value)
+                    self.table.setItem(row, 1 + col * len(fields) + j,
+                                       QTableWidgetItem(f"{value:.1f}" if isinstance(value, (int, float)) else "—"))
             if self.rain_mode:
-                self.table.setItem(r,len(headers)-2,QTableWidgetItem("--" if not rain_probs else f"{sum(rain_probs)/len(rain_probs):.1f}"))
-                self.table.setItem(r,len(headers)-1,QTableWidgetItem("--" if not rain_amounts else f"{sum(rain_amounts)/len(rain_amounts):.2f}"))
-            else:
-                self.table.setItem(r,len(headers)-2,QTableWidgetItem("--" if not temps else f"{sum(temps)/len(temps):.1f}"))
-                self.table.setItem(r,len(headers)-1,QTableWidgetItem("--" if not winds else f"{sum(winds)/len(winds):.1f}"))
-        view_name = "시간별 강수 비교" if self.rain_mode else "전체 기상 비교"
-        self.status.setText(f"{requested_name} · {view_name} · 선택 날짜 {start:%Y-%m-%d} 04:00 ~ {end:%m-%d} 04:00 · 모델 {len(results)}개 응답"+(f" · 일부 실패: {errors}" if errors else ""))
+                self.table.setItem(row, len(headers)-2, QTableWidgetItem("—" if not probs else f"{sum(probs)/len(probs):.1f}"))
+                self.table.setItem(row, len(headers)-1, QTableWidgetItem("—" if not amounts else f"{sum(amounts)/len(amounts):.2f}"))
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        header.setMinimumSectionSize(92)
+        self.table.setColumnWidth(0, 150)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(44)
+        self.table.setAlternatingRowColors(False)
+        self.table.setShowGrid(False)
+        self.table.setStyleSheet("""
+            QTableWidget#weatherTable { background:#1b211c; color:#e5e8de; border:1px solid #354036;
+                border-radius:12px; gridline-color:transparent; selection-background-color:#394a38; }
+            QHeaderView::section { background:#283229; color:#bfc9b8; padding:12px 8px;
+                border:0; border-bottom:1px solid #455044; font-size:11px; font-weight:600; }
+            QTableWidget::item { padding:10px 9px; border-bottom:1px solid #303a31; }
+        """)
+        for row in range(len(stamps)):
+            for col in range(len(headers)):
+                item = self.table.item(row, col)
+                if item:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter)
         if self.rain_mode:
-            self.source.setText("모델별 강수 예보를 각각 표시하고, 응답한 모델만 산술평균합니다. 평균은 별도 관측값이나 제4의 예보가 아닙니다. Open-Meteo · 시간별 예보.")
+            self.status.setText(f"{self.cached_requested_name} · 3개 모델 강수 비교 · {self.cached_start:%Y-%m-%d} 04:00 ~ {self.cached_end:%m-%d} 04:00")
+            self.source.setText("각 모델의 시간별 강수확률·강수량을 개별 표시하고 응답 모델의 산술평균을 함께 표시합니다. 평균은 별도 예보가 아닙니다.")
         else:
-            self.source.setText("자료 제공: Open-Meteo (CC BY 4.0) · 예보 모델: ECMWF IFS(유럽), NOAA GFS(미국), DWD ICON(독일). 각 모델은 서로 다른 예측을 냅니다.")
+            model = models[0]
+            self.status.setText(f"{self.cached_requested_name} · {countries.get(model, model)} 선택 · {self.cached_start:%Y-%m-%d} 04:00 ~ {self.cached_end:%m-%d} 04:00")
+            self.source.setText(f"현재 표시: {countries.get(model, model)} ({model}) · Open-Meteo 제공 · 시간별 예보 · CC BY 4.0")
 
 
 
 class RestrictionMap(QWidget):
-    """National overview UI. Only verified legal restriction records may be colored red."""
+    """Minimal two-state map: red only for verified legal camping bans; gray otherwise."""
     def __init__(self, parent=None):
         super().__init__(parent)
-        outer=QVBoxLayout(self); outer.setContentsMargins(32,30,36,26); outer.setSpacing(12)
-        eyebrow=QLabel("LAID-BACK CHECKER  /  MODULE"); eyebrow.setObjectName("eyebrow")
-        title=QLabel("CAMP RESTRICTION MAP"); title.setObjectName("moduleTitle")
-        desc=QLabel("공식 산림·입산통제·토지이용 지도 참고 · 제한 여부는 구역별 원문 확인 필요")
-        desc.setObjectName("moduleDesc")
-        outer.addWidget(eyebrow); outer.addWidget(title); outer.addWidget(desc)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(32, 30, 36, 26)
+        outer.setSpacing(12)
 
-        body=QHBoxLayout(); body.setSpacing(14)
-        self.map_view=KoreaMapCanvas()
+        eyebrow = QLabel("LAID-BACK CHECKER  /  MODULE")
+        eyebrow.setObjectName("eyebrow")
+        title = QLabel("CAMP RESTRICTION MAP")
+        title.setObjectName("moduleTitle")
+        desc = QLabel("대한민국 시군구 경계 · 법적으로 야영이 금지된 구역만 빨간색으로 표시")
+        desc.setObjectName("moduleDesc")
+        outer.addWidget(eyebrow)
+        outer.addWidget(title)
+        outer.addWidget(desc)
+
+        body = QHBoxLayout()
+        body.setSpacing(16)
+        self.map_view = KoreaMapCanvas()
         body.addWidget(self.map_view, 3)
 
-        side=QFrame(); side.setObjectName("gearPanel")
-        sl=QVBoxLayout(side); sl.setContentsMargins(16,16,16,16); sl.setSpacing(12)
-        key=QLabel("지도 범례"); key.setObjectName("panelTitle"); sl.addWidget(key)
-        sl.addWidget(self.legend_row("#D94A45","야영·출입 제한","해당 구역의 법령·고시 원문 확인 필요"))
-        sl.addWidget(self.legend_row("#858B86","별도 확인 구역","보호구역·입산통제 등 규정별 확인 필요"))
-        sep=QFrame(); sep.setFrameShape(QFrame.Shape.HLine); sep.setObjectName("separator"); sl.addWidget(sep)
-        self.detail_title=QLabel("구역을 선택하세요"); self.detail_title.setObjectName("detailTitle")
-        self.detail=QLabel("지도에 표시된 구역을 선택하면 제한 사유와 공식 출처를 확인할 수 있습니다.")
-        self.detail.setWordWrap(True); self.detail.setObjectName("mutedLabel")
-        sl.addWidget(self.detail_title); sl.addWidget(self.detail)
-        sl.addSpacing(8)
-        official_title=QLabel("공식 지도 바로가기"); official_title.setObjectName("panelTitle")
-        sl.addWidget(official_title)
+        side = QFrame()
+        side.setObjectName("gearPanel")
+        sl = QVBoxLayout(side)
+        sl.setContentsMargins(20, 20, 20, 20)
+        sl.setSpacing(14)
+
+        key = QLabel("MAP LEGEND")
+        key.setObjectName("panelTitle")
+        sl.addWidget(key)
+        sl.addWidget(self.legend_row("#D94A45", "법적 야영 금지", "법령 또는 공식 고시로 야영 금지가 확인된 구역"))
+        sl.addWidget(self.legend_row("#858B86", "확인 자료 없음", "공식 근거를 확보하지 못한 구역"))
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setObjectName("separator")
+        sl.addWidget(sep)
+
+        self.detail_title = QLabel("대한민국")
+        self.detail_title.setObjectName("detailTitle")
+        self.detail = QLabel(
+            "법적 야영 금지구역 데이터는 아직 내장되어 있지 않습니다. "
+            "전국 시군구 경계는 국가데이터처 SGIS 2025년 2분기 자료를 사용하며, 현재 모든 구역은 확인 자료 없음(회색)으로 표시됩니다. 공식 법령·고시와 공간 경계가 확인된 구역만 "
+            "추후 빨간색으로 표시합니다."
+        )
+        self.detail.setWordWrap(True)
+        self.detail.setObjectName("mutedLabel")
+        sl.addWidget(self.detail_title)
+        sl.addWidget(self.detail)
+
+        source_title = QLabel("공식 자료 확인")
+        source_title.setObjectName("panelTitle")
+        sl.addWidget(source_title)
         for label, url in [
+            ("국가데이터처 SGIS 경계 자료", "https://www.data.go.kr/data/15129688/fileData.do"),
             ("산림공간정보서비스", "https://map.forest.go.kr/"),
             ("산림청 입산통제 안내", "https://hiking.kworks.co.kr/new_intro.aspx"),
-            ("환경공간정보서비스", "https://egis.me.go.kr/"),
-            ("산림보호 공간정보(WMS/WFS)", "https://www.data.go.kr/data/15059380/openapi.do")
         ]:
-            link_btn=QPushButton(label)
-            link_btn.setObjectName("secondaryButton")
-            link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            link_btn.clicked.connect(lambda checked=False, target=url: QDesktopServices.openUrl(QUrl(target)))
-            sl.addWidget(link_btn)
+            button = QPushButton(label)
+            button.setObjectName("secondaryButton")
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(
+                lambda checked=False, target=url: QDesktopServices.openUrl(QUrl(target))
+            )
+            sl.addWidget(button)
+
         sl.addStretch(1)
-        caution=QLabel("주의: 전국 단일 '야영 금지' 공간 데이터가 모든 제한 사유를 포괄하는 것은 아닙니다. 입산통제, 국립공원·보호구역, 산림 내 취사·야영 규정, 지자체 고시, 사유지 허가를 각각 확인해야 합니다. 지도에 표시가 없다고 야영이 허용되는 것은 아닙니다.")
-        caution.setWordWrap(True); caution.setObjectName("mutedLabel")
-        sl.addWidget(caution)
-        body.addWidget(side,2); outer.addLayout(body,1)
-
-        self.map_view.regionSelected.connect(self.show_region)
-        self.show_region("대한민국")
-
-    def legend_row(self,color,title,sub):
-        box=QHBoxLayout()
-        swatch=QLabel(); swatch.setFixedSize(12,12); swatch.setStyleSheet(f"background:{color}; border-radius:3px;")
-        texts=QVBoxLayout()
-        a=QLabel(title); a.setObjectName("panelTitle")
-        b=QLabel(sub); b.setObjectName("mutedLabel")
-        texts.addWidget(a); texts.addWidget(b)
-        box.addWidget(swatch,alignment=Qt.AlignmentFlag.AlignTop); box.addLayout(texts,1)
-        wrap=QWidget(); wrap.setLayout(box); return wrap
-
-    def show_region(self,region):
-        self.detail_title.setText(region)
-        self.detail.setText(
-            "이 화면은 전국의 모든 야영 금지 경계를 직접 표시하는 법적 지도는 아닙니다. "
-            "산림청 산림공간정보, 입산통제 안내, 환경공간정보 등 공식 지도에서 관련 구역을 확인할 수 있습니다.\n\n"
-            "산림보호구역·입산통제구역·국립공원 등은 지정 목적과 고시 내용에 따라 출입·취사·야영 규정이 다릅니다. "
-            "해당 구역의 최신 고시와 관리기관 안내를 확인한 뒤 이용하세요."
+        note = QLabel(
+            "빨간색은 단순 입산통제·탐방로 통제가 아니라 야영 자체가 법적으로 금지된 구역에만 사용합니다. "
+            "지도에 표시가 없다고 야영이 허용된다는 뜻은 아닙니다."
         )
+        note.setWordWrap(True)
+        note.setObjectName("mutedLabel")
+        sl.addWidget(note)
+        body.addWidget(side, 2)
+        outer.addLayout(body, 1)
+
+    def legend_row(self, color, title, sub):
+        row = QHBoxLayout()
+        swatch = QLabel()
+        swatch.setFixedSize(13, 13)
+        swatch.setStyleSheet(f"background:{color}; border-radius:3px;")
+        texts = QVBoxLayout()
+        heading = QLabel(title)
+        heading.setObjectName("panelTitle")
+        description = QLabel(sub)
+        description.setWordWrap(True)
+        description.setObjectName("mutedLabel")
+        texts.addWidget(heading)
+        texts.addWidget(description)
+        row.addWidget(swatch, alignment=Qt.AlignmentFlag.AlignTop)
+        row.addLayout(texts, 1)
+        wrapper = QWidget()
+        wrapper.setLayout(row)
+        return wrapper
 
 
 class KoreaMapCanvas(QWidget):
-    """Stylized peninsula overview; not a cadastral or legal boundary map."""
-    regionSelected=Signal(str)
+    """Offline administrative map rendered from official SGIS 2025 Q2 sigungu boundaries."""
+    regionSelected = Signal(str)
+    _map_data = None
 
-    def __init__(self,parent=None):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(420,480)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.regions=[
-            ("수도권",0.38,0.34),("강원권",0.58,0.32),("충청권",0.39,0.51),
-            ("전라권",0.34,0.69),("경상권",0.57,0.65),("제주",0.25,0.93)
-        ]
-        self.selected="대한민국"
+        self.setMinimumSize(420, 480)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        if KoreaMapCanvas._map_data is None:
+            packed = base64.b64decode(KOREA_MAP_DATA_B64)
+            KoreaMapCanvas._map_data = json.loads(zlib.decompress(packed).decode("utf-8"))
 
-    def paintEvent(self,event):
-        p=QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(),QColor("#171d18"))
-        w,h=self.width(),self.height()
-        # Stylized mainland silhouette for visual navigation only.
-        pts=[
-            # Approximate Korean peninsula outline, north at top; schematic only.
-            (0.43,0.04),(0.50,0.07),(0.55,0.13),(0.60,0.16),(0.63,0.22),
-            (0.68,0.25),(0.70,0.31),(0.66,0.36),(0.69,0.42),(0.65,0.47),
-            (0.67,0.52),(0.63,0.57),(0.65,0.62),(0.61,0.67),(0.59,0.73),
-            (0.55,0.79),(0.52,0.86),(0.48,0.91),(0.44,0.86),(0.42,0.79),
-            (0.38,0.74),(0.34,0.70),(0.31,0.64),(0.34,0.58),(0.30,0.53),
-            (0.32,0.47),(0.29,0.41),(0.33,0.36),(0.31,0.30),(0.35,0.25),
-            (0.37,0.19),(0.40,0.14),(0.39,0.09)
-        ]
-        poly=QPolygonF([QPointF(x*w,y*h) for x,y in pts])
-        p.setPen(QColor("#64715c")); p.setBrush(QColor("#303b30")); p.drawPolygon(poly)
-        # Subtle regional guide lines; deliberately not legal boundaries.
-        p.setPen(QColor("#596454"))
-        p.drawLine(int(w*.34),int(h*.39),int(w*.68),int(h*.39))
-        p.drawLine(int(w*.33),int(h*.55),int(w*.70),int(h*.55))
-        p.drawLine(int(w*.43),int(h*.20),int(w*.43),int(h*.69))
-        p.drawLine(int(w*.57),int(h*.18),int(w*.57),int(h*.74))
-        p.setBrush(QColor("#303b30")); p.setPen(QColor("#64715c"))
-        p.drawEllipse(int(w*.22),int(h*.87),int(w*.11),int(h*.055))
-        p.setPen(QColor("#aab29f")); p.setFont(QFont("Malgun Gothic",10))
-        for name,x,y in self.regions:
-            p.drawText(int(w*x-22),int(h*y),name)
-        p.setPen(QColor("#7f897a")); p.setFont(QFont("Malgun Gothic",8))
-        p.drawText(12,h-12,"개략 위치도 · 법적 경계도 아님")
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(self.rect(), QColor("#171d18"))
+
+        data = self._map_data
+        minx, miny, maxx, maxy = data["b"]
+        span_x, span_y = maxx - minx, maxy - miny
+        margin_x, margin_y = 28, 34
+        scale = min((self.width() - margin_x * 2) / span_x,
+                    (self.height() - margin_y * 2) / span_y)
+        draw_w, draw_h = span_x * scale, span_y * scale
+        ox = (self.width() - draw_w) / 2
+        oy = (self.height() - draw_h) / 2
+
+        pen = QPen(QColor("#59645a"))
+        pen.setWidthF(0.75)
+        p.setPen(pen)
+        p.setBrush(QColor("#858B86"))
+
+        for feature in data["f"]:
+            feature_path = QPainterPath()
+            feature_path.setFillRule(Qt.FillRule.OddEvenFill)
+            for polygon in feature["p"]:
+                for ring in polygon:
+                    if len(ring) < 3:
+                        continue
+                    first_x, first_y = ring[0]
+                    feature_path.moveTo(ox + (first_x / 100000) * draw_w,
+                                        oy + (first_y / 100000) * draw_h)
+                    for nx, ny in ring[1:]:
+                        feature_path.lineTo(ox + (nx / 100000) * draw_w,
+                                            oy + (ny / 100000) * draw_h)
+                    feature_path.closeSubpath()
+            p.drawPath(feature_path)
+
+        p.setPen(QColor("#aeb5a8"))
+        p.setFont(QFont("Malgun Gothic", 9, QFont.Weight.DemiBold))
+        p.drawText(self.rect().adjusted(0, 0, 0, -8),
+                   Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
+                   "국가데이터처 SGIS · 2025년 2분기 시군구 경계")
         p.end()
-
-    def mousePressEvent(self,event):
-        w,h=self.width(),self.height()
-        x,y=event.position().x()/w,event.position().y()/h
-        nearest=min(self.regions,key=lambda r:(r[1]-x)**2+(r[2]-y)**2)
-        self.regionSelected.emit(nearest[0])
-
 
 
 class SettingsPage(QWidget):

@@ -7,7 +7,7 @@ Windows desktop toolkit for camping and backpacking.
 - Gear Manager: local gear inventory and packed-weight total.
 - Cold Simulator: conservative sleeping-system reference check (not a safety guarantee).
 - Condensation Checker: dew-point-based condensation risk reference.
-- Camp Restriction Map: regional overview shell. Legal restriction polygons and official-source records are not yet populated; no area is implied to be permitted.
+- Camp Restriction Map: offline South Korea map using 2025 Q2 SGIS administrative boundaries (252 sigungu features). All regions remain gray until legally verified camping-ban data is added.
 - Settings: JSON data backup and restore.
 
 ## Local data and privacy
@@ -17,7 +17,7 @@ The app stores personal data in the operating system's application-data director
 Push the project to the `main` branch or manually run **Build Windows EXE** from the Actions tab. Download the artifact named `Laid-back-Checker-Windows-v0.1` after the workflow succeeds.
 
 ## Limitations
-The cold and condensation modules use simplified reference heuristics, not validated physiological or fabric-condensation models. Forecast model availability and coverage may vary. The restriction map is a prototype overview and must not be used as legal confirmation of camping permission.
+The cold and condensation modules use simplified reference heuristics, not validated physiological or fabric-condensation models. Forecast model availability and coverage may vary. The restriction map uses SGIS administrative boundaries simplified by 100 m for display. It currently contains no verified legal camping-ban polygons and must not be used as legal confirmation of camping permission.
 
 
 ## 통합 작업 메모
@@ -25,7 +25,7 @@ The cold and condensation modules use simplified reference heuristics, not valid
 - 날씨 조회는 선택 장소의 고도를 API 요청에 전달하고, 시간별 기온·바람·강수·습도·적설을 표시합니다.
 - 개인 데이터 백업/복원은 `my_save.json` 전체를 대상으로 합니다.
 - 혹한기 판정은 침낭 Comfort/Limit와 환경 조건을 비교하는 참고 도구이며, 체온·저체온증 예측 모델이 아닙니다.
-- 야영 제한 지도는 현재 개략 위치도입니다. 법적 구역 경계 데이터가 검증·등록되기 전에는 실제 금지구역을 표시하지 않습니다.
+- 야영 제한 지도는 국가데이터처 SGIS 2025년 2분기 시군구 경계 252개를 내장합니다. 법적 야영 금지구역 데이터는 아직 없어 모든 구역을 회색으로 표시합니다.
 - PySide6 런타임 GUI 검증은 별도 Windows 빌드 환경에서 수행해야 합니다.
 
 
