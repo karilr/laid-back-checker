@@ -28,11 +28,11 @@ jobs:
 
       - name: Build EXE
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name "Laid-back Checker" main.py
+          pyinstaller --noconfirm --clean --onefile --windowed --icon=assets/app_icon.ico --add-data "assets/app_icon.ico;assets" --add-data "assets/app_icon.png;assets" --name "Laid-back Checker" main.py
 
       - name: Upload EXE
         uses: actions/upload-artifact@v4
         with:
-          name: Laid-back-Checker-Windows-v0.1
+          name: Laid-back-Checker-Windows-v0.1.1
           path: dist/Laid-back Checker.exe
           if-no-files-found: error
