@@ -1,20 +1,21 @@
-# Laid-back Checker v0.1.1.1
+# Laid-back Checker v0.1.2
 
 Windows desktop toolkit for camping and backpacking.
 
 ## Included modules
 - Weather Crosscheck: hourly forecast model comparison via Open-Meteo (ECMWF, NOAA GFS, DWD ICON).
-- Gear Manager: local gear inventory and packed-weight total.
+- Gear Manager: local gear inventory, packed-weight total, and estimated packing volume from cylindrical or rectangular dimensions.
+- Personal calibration records: checkbox-based selective deletion and full deletion, with recalculation after changes.
 - Cold Simulator: conservative sleeping-system reference check (not a safety guarantee).
 - Condensation Checker: dew-point-based condensation risk reference.
 - Camp Restriction Map: offline South Korea map using 2025 Q2 SGIS administrative boundaries (252 sigungu features). All regions remain gray until legally verified camping-ban data is added.
-- Settings: JSON data backup and restore.
+- Settings: JSON data backup and restore; full local-data deletion also removes map annotations and saved gear sets.
 
 ## Local data and privacy
 The app stores personal data in the operating system's application-data directory as `my_save.json`. It is not uploaded by the app. Weather requests send the selected place's latitude/longitude and forecast parameters to Open-Meteo. No account or API key is required for the free non-commercial service; follow Open-Meteo attribution and terms when distributing.
 
 ## Build on GitHub Actions
-Push the project to the `main` branch or manually run **Build Windows EXE** from the Actions tab. Download the artifact named `Laid-back-Checker-Windows-v0.1.1.1` after the workflow succeeds.
+Push the project to the `main` branch or manually run **Build Windows EXE** from the Actions tab. Download the artifact named `Laid-back-Checker-Windows-v0.1.2` after the workflow succeeds.
 
 ## Limitations
 The cold and condensation modules use simplified reference heuristics, not validated physiological or fabric-condensation models. Forecast model availability and coverage may vary. The restriction map uses SGIS administrative boundaries simplified by 100 m for display. Red is reserved for legally prohibited camping areas whose exact official spatial boundaries are verified (including applicable natural-park, water-source protection, public arboretum/garden, urban-park, and public-parking layers). The current package does not yet contain those verified prohibition polygons, so all regions remain gray. Excludes fire/cooking-only restrictions and trail/access closures.
@@ -38,3 +39,9 @@ The cold and condensation modules use simplified reference heuristics, not valid
 ### Windows 아이콘
 - `assets/app_icon.ico`를 PyInstaller `--icon` 입력으로 사용하여 EXE 파일 탐색기 아이콘에 적용합니다.
 - 같은 삼각형 아이콘을 Qt 창과 작업표시줄에도 지정합니다.
+
+## v0.1.2 notes
+- Packing volume is a geometric estimate: cylinder uses length and diameter; rectangular mode uses length × width × height. Real packed shapes and compression may differ.
+- Map annotations use a semi-transparent red overlay so administrative boundaries remain visible.
+- Personal calibration records can be selected and deleted independently of other saved data.
+- The cold-simulator calculation engine is intentionally unchanged pending separate research.

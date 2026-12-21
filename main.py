@@ -1,4 +1,4 @@
-"""Laid-back Checker v0.1.1 — desktop app shell."""
+"""Laid-back Checker v0.1.2 — desktop app shell."""
 import sys
 import json
 import re
@@ -22,7 +22,7 @@ from PySide6.QtCore import QPointF, QUrl, QDate, QRectF
 from korea_map_data import DATA_B64 as KOREA_MAP_DATA_B64
 
 APP_NAME = "Laid-back Checker"
-VERSION = "v0.1.1"
+VERSION = "v0.1.2"
 APP_ICON_PNG_B64 = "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"
 
 def app_icon():
@@ -134,7 +134,8 @@ class GearDialog(QDialog):
             "텐트":[("season","계절",["3계절","4계절"])],
             "매트":[("r_value","R-value",None)],
             "침낭":[("comfort_c","Comfort (°C)",None),("limit_c","Limit (°C)",None),("extreme_c","Extreme (°C)",None)],
-            "배낭":[("capacity_l","용량 (L)",None)]
+            "배낭":[("capacity_l","용량 (L)",None)],
+            "기타":[]
         }
         for key,label,options in defs.get(category,[]):
             if options:
@@ -149,6 +150,29 @@ class GearDialog(QDialog):
                 if self.field_values.get(key) is not None: widget.setValue(float(self.field_values[key]))
             self.fields[key]=widget
             self.dynamic.addRow(label,widget)
+        if category in ("텐트", "매트", "침낭", "배낭"):
+            shape = QComboBox()
+            shape.addItems(["원통형", "직육면체"])
+            saved_shape = self.field_values.get("pack_shape", "원통형")
+            shape.setCurrentText(saved_shape if saved_shape in ("원통형", "직육면체") else "원통형")
+            self.fields["pack_shape"] = shape
+            self.dynamic.addRow("패킹 형태", shape)
+            packing_hint = QLabel("원통형: 길이와 지름 입력 / 직육면체: 길이·폭·높이 입력")
+            packing_hint.setWordWrap(True)
+            packing_hint.setObjectName("mutedLabel")
+            self.dynamic.addRow(packing_hint)
+            for key, label in (("pack_length_cm", "패킹 길이 (cm)"),
+                               ("pack_width_cm", "패킹 지름/폭 (cm)"),
+                               ("pack_height_cm", "패킹 높이/두께 (cm)")):
+                widget = QDoubleSpinBox()
+                widget.setRange(0, 300)
+                widget.setDecimals(1)
+                widget.setSuffix(" cm")
+                widget.setSpecialValueText("미입력")
+                if self.field_values.get(key) is not None:
+                    widget.setValue(float(self.field_values[key]))
+                self.fields[key] = widget
+                self.dynamic.addRow(label, widget)
 
     def result(self):
         data={"name":self.name.text().strip(),"category":self.category.currentText(),
@@ -468,14 +492,32 @@ class GearManager(QWidget):
         for key, label, suffix in (
             ("season", "계절", ""), ("r_value", "R-value", ""),
             ("comfort_c", "Comfort", " °C"), ("limit_c", "Limit", " °C"),
-            ("extreme_c", "Extreme", " °C"), ("capacity_l", "용량", " L")
+            ("extreme_c", "Extreme", " °C"), ("capacity_l", "용량", " L"),
+            ("pack_length_cm", "패킹 길이", " cm"),
+            ("pack_width_cm", "패킹 지름/폭", " cm"),
+            ("pack_height_cm", "패킹 높이/두께", " cm")
         ):
             value = item.get(key)
             if value is not None and value != "":
                 structured.append(f"{label}: {value}{suffix}")
         spec_lines = [item.get("spec", "").strip()] if item.get("spec", "").strip() else []
         spec_lines.extend(structured)
-        self.detail_spec.setText("\n".join(spec_lines) if spec_lines else "주요 스펙 미입력")
+        if item.get("pack_shape"):
+            spec_lines.append(f"패킹 형태: {item.get('pack_shape')}")
+        try:
+            length = float(item.get("pack_length_cm") or 0)
+            width = float(item.get("pack_width_cm") or 0)
+            height = float(item.get("pack_height_cm") or 0)
+            if item.get("pack_shape") == "직육면체" and length > 0 and width > 0 and height > 0:
+                volume_l = length * width * height / 1000.0
+                method = "직육면체 근사"
+                spec_lines.append(f"패킹 부피: 약 {volume_l:.2f} L ({method})")
+            elif item.get("pack_shape", "원통형") == "원통형" and length > 0 and width > 0:
+                volume_l = math.pi * (width / 2.0) ** 2 * length / 1000.0
+                spec_lines.append(f"패킹 부피: 약 {volume_l:.2f} L (원통형 근사, 폭=지름)")
+        except (TypeError, ValueError):
+            pass
+        self.detail_spec.setText("\\n".join(spec_lines) if spec_lines else "주요 스펙 미입력")
         self.detail_note.setText(item.get("note", "메모 없음"))
         self.edit_btn.setEnabled(True); self.delete_btn.setEnabled(True)
 
@@ -972,35 +1014,133 @@ class ColdSimulator(QWidget):
 
     def show_records(self):
         self.load_records()
-        dlg=QDialog(self); dlg.setWindowTitle("개인 기록"); dlg.resize(560,420)
+        dlg=QDialog(self)
+        dlg.setWindowTitle("개인 보정 기록 관리")
+        dlg.resize(720, 520)
         lay=QVBoxLayout(dlg)
-        note=QLabel("작성한 개인 기록은 외부 서버로 전송되지 않으며, 사용자의 컴퓨터에만 저장됩니다.")
+        note=QLabel("실제 체감 추위 기록을 선택해 삭제할 수 있습니다. 삭제한 기록은 개인 보정 계산에서 제외됩니다.")
         note.setWordWrap(True); note.setObjectName("mutedLabel"); lay.addWidget(note)
-        view=QTextEdit(); view.setReadOnly(True)
-        if self.records:
-            blocks=[]
-            for i,r in enumerate(reversed(self.records),1):
-                date=str(r.get("saved_at","날짜 정보 없음")).replace("T"," ")
-                blocks.append(
-                    f"[{i}] {date}\\n"
-                    f"판정: {r.get('verdict','정보 없음')}\\n"
-                    f"침낭: {r.get('bag','미선택')}  |  매트: {r.get('mat') or '미선택'}\\n"
-                    f"최저/평균 기온: {r.get('min_temp_c','-')} / {r.get('avg_temp_c','-')} °C\\n"
-                    f"풍속/돌풍: {r.get('wind_m_s','-')} / {r.get('gust_m_s','-')} m/s\\n"
-                    f"습도: {r.get('humidity_pct','-')}%  |  강수: {r.get('precipitation','-')}\\n"
-                    f"지면: {r.get('ground','-')}  |  설영: {r.get('shelter','-')}  |  환기: {r.get('ventilation','-')}\\n"
-                    f"추위 민감도: {r.get('sensitivity','-')}\\n"
-                    f"실제 체감 추위(캠핑 후): {r.get('observed_cold_rating','미기록')} / 4\\n"
-                    f"침낭 스펙 기록: {r.get('bag_spec') or '없음'}\\n"
-                    f"매트 스펙 기록: {r.get('mat_spec') or '없음'}"
-                )
-            view.setPlainText("\\n\\n────────────────────────\\n\\n".join(blocks))
-        else: view.setPlainText("저장된 개인 기록이 없습니다.")
-        lay.addWidget(view)
-        coefficients,cal_note=self.personal_calibration()
-        cal=QLabel("개인 보정: " + cal_note)
-        cal.setWordWrap(True); cal.setObjectName("mutedLabel"); lay.addWidget(cal)
-        close=QPushButton("닫기"); close.clicked.connect(dlg.accept); lay.addWidget(close)
+
+        table=QTableWidget(0, 4)
+        table.setHorizontalHeaderLabels(["선택", "날짜", "장소/메모", "체감 추위"])
+        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        lay.addWidget(table, 1)
+
+        status=QLabel()
+        status.setObjectName("mutedLabel")
+        lay.addWidget(status)
+        calibration=QLabel()
+        calibration.setWordWrap(True)
+        calibration.setObjectName("mutedLabel")
+        lay.addWidget(calibration)
+
+        def refresh():
+            self.load_records()
+            table.setRowCount(len(self.records))
+            for row, (original_index, record) in enumerate(reversed(list(enumerate(self.records)))):
+                check=QTableWidgetItem()
+                check.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
+                check.setCheckState(Qt.CheckState.Unchecked)
+                check.setData(Qt.ItemDataRole.UserRole, original_index)
+                table.setItem(row,0,check)
+                saved=str(record.get("saved_at","날짜 정보 없음")).replace("T"," ")
+                table.setItem(row,1,QTableWidgetItem(saved))
+                table.setItem(row,2,QTableWidgetItem(str(record.get("bag") or "개인 기록")))
+                rating=record.get("observed_cold_rating","미기록")
+                table.setItem(row,3,QTableWidgetItem(f"{rating} / 4"))
+            status.setText(f"저장된 개인 보정 기록 {len(self.records)}개")
+            _, note_text=self.personal_calibration()
+            calibration.setText("개인 보정 상태: " + note_text)
+
+        def select_all(checked):
+            state=Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+            for row in range(table.rowCount()):
+                table.item(row,0).setCheckState(state)
+
+        def write_records():
+            data={}
+            try:
+                if self.save_path.exists():
+                    data=json.loads(self.save_path.read_text(encoding="utf-8"))
+            except Exception:
+                data={}
+            if not isinstance(data,dict):
+                data={}
+            data["cold_records"]=self.records
+            self.save_path.parent.mkdir(parents=True,exist_ok=True)
+            temp=self.save_path.with_suffix(self.save_path.suffix+".tmp")
+            temp.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+            temp.replace(self.save_path)
+
+        def delete_selected():
+            indexes=[]
+            for row in range(table.rowCount()):
+                item=table.item(row,0)
+                if item and item.checkState()==Qt.CheckState.Checked:
+                    indexes.append(item.data(Qt.ItemDataRole.UserRole))
+            indexes=[i for i in indexes if isinstance(i,int)]
+            if not indexes:
+                QMessageBox.information(dlg,"선택된 기록 없음","삭제할 기록을 먼저 체크해 주세요.")
+                return
+            answer=QMessageBox.question(
+                dlg,"선택 기록 삭제",
+                f"선택한 {len(indexes)}개의 개인 보정 기록을 삭제할까요?\\n일반 캠핑 기록과 장비 목록은 삭제되지 않습니다.",
+                QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer!=QMessageBox.StandardButton.Yes:
+                return
+            self.records=[r for i,r in enumerate(self.records) if i not in set(indexes)]
+            try:
+                write_records()
+                refresh()
+                QMessageBox.information(dlg,"삭제 완료","선택한 기록을 삭제하고 개인 보정 데이터를 다시 계산했습니다.")
+            except Exception as e:
+                QMessageBox.critical(dlg,"삭제 실패",f"기록을 저장하지 못했습니다.\\n{e}")
+                self.load_records()
+
+        def delete_all():
+            if not self.records:
+                return
+            answer=QMessageBox.question(
+                dlg,"개인 보정 기록 전체 삭제",
+                "개인 보정에 사용되는 실제 체감 기록을 모두 삭제할까요?\\n일반 캠핑 기록과 장비 목록은 유지됩니다.",
+                QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer!=QMessageBox.StandardButton.Yes:
+                return
+            old=self.records
+            self.records=[]
+            try:
+                write_records()
+                refresh()
+                QMessageBox.information(dlg,"삭제 완료","개인 보정 기록을 모두 삭제했습니다.")
+            except Exception as e:
+                self.records=old
+                QMessageBox.critical(dlg,"삭제 실패",f"기록을 저장하지 못했습니다.\\n{e}")
+
+        controls=QHBoxLayout()
+        all_btn=QPushButton("전체 선택")
+        none_btn=QPushButton("선택 해제")
+        delete_btn=QPushButton("선택 삭제")
+        delete_all_btn=QPushButton("전체 삭제")
+        delete_btn.setObjectName("dangerButton")
+        delete_all_btn.setObjectName("dangerButton")
+        all_btn.clicked.connect(lambda: select_all(True))
+        none_btn.clicked.connect(lambda: select_all(False))
+        delete_btn.clicked.connect(delete_selected)
+        delete_all_btn.clicked.connect(delete_all)
+        controls.addWidget(all_btn); controls.addWidget(none_btn)
+        controls.addStretch(1); controls.addWidget(delete_btn); controls.addWidget(delete_all_btn)
+        lay.addLayout(controls)
+        close=QPushButton("닫기")
+        close.clicked.connect(dlg.accept)
+        lay.addWidget(close)
+        refresh()
         dlg.exec()
 
 
@@ -1622,6 +1762,9 @@ class KoreaMapCanvas(QWidget):
         self.setMinimumSize(420, 480)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setCursor(Qt.CursorShape.CrossCursor)
+        self.setMouseTracking(False)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, False)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self.tool = "paint"
         self.brush_px = 20
         self.strokes = []
@@ -1759,7 +1902,7 @@ class KoreaMapCanvas(QWidget):
             return
         ox, oy, draw_w, draw_h = self.map_rect()
         width = max(2.0, float(stroke.get("width", 0.018)) * draw_w)
-        pen = QPen(QColor("#D94A45"), width, Qt.PenStyle.SolidLine,
+        pen = QPen(QColor(217, 74, 69, 142), width, Qt.PenStyle.SolidLine,
                    Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)
         if stroke.get("mode") == "erase":
@@ -1901,7 +2044,7 @@ class SettingsPage(QWidget):
         answer = QMessageBox.warning(
             self,
             "개인 데이터 삭제 확인",
-            "이 컴퓨터에 저장된 장비 목록, 날씨 즐겨찾기, 개인 기록을 삭제합니다.\\n\\n"
+            "이 컴퓨터에 저장된 장비 목록, 날씨 즐겨찾기, 개인 기록, 저장된 장비 세트와 지도에 직접 그린 표시를 삭제합니다.\\n\\n"
             "삭제한 데이터는 복구할 수 없습니다. 계속할까요?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No
@@ -1912,12 +2055,16 @@ class SettingsPage(QWidget):
         targets = [
             self.save_path,
             self.save_path.with_suffix(".before_restore.json"),
-            self.save_path.with_suffix(self.save_path.suffix + ".tmp")
+            self.save_path.with_suffix(self.save_path.suffix + ".tmp"),
+            self.save_path.parent / "map_paint.json",
+            self.save_path.parent / "gear_sets"
         ]
         failures = []
         for target in targets:
             try:
-                if target.exists():
+                if target.is_dir():
+                    shutil.rmtree(target)
+                elif target.exists():
                     target.unlink()
             except Exception as e:
                 failures.append(f"{target.name}: {e}")
@@ -2003,7 +2150,7 @@ class MainWindow(QMainWindow):
             self.nav_buttons.append(btn)
             side_layout.addWidget(btn)
         side_layout.addStretch(1)
-        version = QLabel("v0.1.1")
+        version = QLabel("v0.1.2")
         version.setObjectName("sideVersion")
         version.setAlignment(Qt.AlignmentFlag.AlignCenter)
         side_layout.addWidget(version)
@@ -2077,7 +2224,7 @@ class MainWindow(QMainWindow):
         brand.setObjectName("brand")
         top.addWidget(brand)
         top.addStretch(1)
-        ver = QLabel("VERSION 0.1.1")
+        ver = QLabel("VERSION 0.1.2")
         ver.setObjectName("versionTag")
         top.addWidget(ver)
         layout.addLayout(top)
@@ -2169,6 +2316,8 @@ class MainWindow(QMainWindow):
         QPushButton#gearNameButton:hover { color: #c2d19f; }
         QPushButton#primaryButton { color: #f0eee5; background: #596b46; border: 1px solid #71865a; border-radius: 7px; padding: 9px 15px; }
         QPushButton#primaryButton:hover { background: #687d51; }
+        QPushButton#dangerButton { color: #f5e8e5; background: #713b36; border: 1px solid #96534b; border-radius: 7px; padding: 9px 15px; }
+        QPushButton#dangerButton:hover { background: #884840; }
         QDialog { background: #202620; }
         QLineEdit, QComboBox, QDoubleSpinBox, QTextEdit { background: #141914; color: #e8e7df; border: 1px solid #465142; border-radius: 5px; padding: 6px; }
         QCheckBox { spacing: 8px; }
