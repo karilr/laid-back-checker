@@ -11,14 +11,14 @@ import shutil
 from pathlib import Path
 from datetime import datetime
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, Property, QStandardPaths, Signal
-from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPolygonF, QFont, QDesktopServices, QPainterPath, QPen, QIcon, QPixmap
+from PySide6.QtGui import QPainter, QColor, QLinearGradient, QPolygonF, QFont, QDesktopServices, QPainterPath, QPen, QIcon, QPixmap, QImage
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton,
     QVBoxLayout, QHBoxLayout, QStackedWidget, QSizePolicy, QGraphicsOpacityEffect,
     QDialog, QLineEdit, QComboBox, QDoubleSpinBox, QTextEdit, QFormLayout,
     QCheckBox, QMessageBox, QFileDialog, QScrollArea, QSplitter, QTableWidget, QTableWidgetItem, QHeaderView, QDialogButtonBox, QInputDialog, QDateEdit
 )
-from PySide6.QtCore import QPointF, QUrl, QDate
+from PySide6.QtCore import QPointF, QUrl, QDate, QRectF
 from korea_map_data import DATA_B64 as KOREA_MAP_DATA_B64
 
 APP_NAME = "Laid-back Checker"
@@ -1613,7 +1613,7 @@ class RestrictionMap(QWidget):
 
 
 class KoreaMapCanvas(QWidget):
-    """Offline SGIS boundaries with a persistent, freehand red/erase overlay."""
+    """Cached offline SGIS map with non-destructive freehand paint/erase overlay."""
     toolChanged = Signal(str)
     _map_data = None
 
@@ -1626,6 +1626,11 @@ class KoreaMapCanvas(QWidget):
         self.brush_px = 20
         self.strokes = []
         self.active_stroke = None
+        self.base_cache = QPixmap()
+        self.overlay = QImage()
+        self.clip_cache = QPainterPath()
+        self._cache_size = None
+
         app_dir = Path(QStandardPaths.writableLocation(
             QStandardPaths.StandardLocation.AppLocalDataLocation
         ))
@@ -1666,6 +1671,7 @@ class KoreaMapCanvas(QWidget):
     def clear_strokes(self):
         self.strokes = []
         self.active_stroke = None
+        self.ensure_cache(force=True)
         self.save_strokes()
         self.update()
 
@@ -1712,37 +1718,17 @@ class KoreaMapCanvas(QWidget):
                     clip.addPath(path)
         return clip
 
-    def draw_stroke(self, painter, stroke):
-        pts = stroke.get("points", [])
-        if not pts:
-            return
-        ox, oy, draw_w, draw_h = self.map_rect()
-        width = max(2, float(stroke.get("width", 0.018)) * draw_w)
-        color = QColor("#D94A45") if stroke.get("mode") == "paint" else QColor("#858B86")
-        pen = QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        if len(pts) == 1:
-            x, y = pts[0]
-            painter.drawPoint(round(ox + x * draw_w), round(oy + y * draw_h))
-        else:
-            for a, b in zip(pts, pts[1:]):
-                painter.drawLine(
-                    round(ox + a[0] * draw_w), round(oy + a[1] * draw_h),
-                    round(ox + b[0] * draw_w), round(oy + b[1] * draw_h)
-                )
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), QColor("#171d18"))
-
+    def draw_base_map(self):
+        self.base_cache = QPixmap(self.size())
+        self.base_cache.fill(QColor("#171d18"))
+        painter = QPainter(self.base_cache)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         data = self._map_data
         ox, oy, draw_w, draw_h = self.map_rect()
         pen = QPen(QColor("#59645a"))
         pen.setWidthF(0.75)
-        p.setPen(pen)
-        p.setBrush(QColor("#858B86"))
-
+        painter.setPen(pen)
+        painter.setBrush(QColor("#858B86"))
         for feature in data["f"]:
             feature_path = QPainterPath()
             feature_path.setFillRule(Qt.FillRule.OddEvenFill)
@@ -1757,33 +1743,84 @@ class KoreaMapCanvas(QWidget):
                         feature_path.lineTo(ox + (nx / 100000) * draw_w,
                                             oy + (ny / 100000) * draw_h)
                     feature_path.closeSubpath()
-            p.drawPath(feature_path)
+            painter.drawPath(feature_path)
+        painter.setPen(QColor("#aeb5a8"))
+        painter.setFont(QFont("Malgun Gothic", 9, QFont.Weight.DemiBold))
+        painter.drawText(self.rect().adjusted(0, 0, 0, -8),
+                         Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
+                         "국가데이터처 SGIS · 2025년 2분기 시군구 경계")
+        painter.end()
 
-        # Clip all manual strokes to the actual national land polygons, not rectangular map bounds.
-        p.save()
-        p.setClipPath(self.country_clip_path())
+    def stroke_to_overlay(self, painter, stroke, previous=None, current=None):
+        pts = stroke.get("points", [])
+        if current is not None:
+            pts = [previous, current] if previous is not None else [current]
+        if not pts:
+            return
+        ox, oy, draw_w, draw_h = self.map_rect()
+        width = max(2.0, float(stroke.get("width", 0.018)) * draw_w)
+        pen = QPen(QColor("#D94A45"), width, Qt.PenStyle.SolidLine,
+                   Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        if stroke.get("mode") == "erase":
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)
+        else:
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+        if len(pts) == 1:
+            x, y = pts[0]
+            painter.drawPoint(round(ox + x * draw_w), round(oy + y * draw_h))
+        else:
+            for first, second in zip(pts, pts[1:]):
+                painter.drawLine(
+                    round(ox + first[0] * draw_w), round(oy + first[1] * draw_h),
+                    round(ox + second[0] * draw_w), round(oy + second[1] * draw_h)
+                )
+
+    def rebuild_overlay(self):
+        self.overlay = QImage(self.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        self.overlay.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(self.overlay)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setClipPath(self.clip_cache)
         for stroke in self.strokes:
-            self.draw_stroke(p, stroke)
-        if self.active_stroke:
-            self.draw_stroke(p, self.active_stroke)
-        p.restore()
+            self.stroke_to_overlay(painter, stroke)
+        painter.end()
 
-        p.setPen(QColor("#aeb5a8"))
-        p.setFont(QFont("Malgun Gothic", 9, QFont.Weight.DemiBold))
-        p.drawText(self.rect().adjusted(0, 0, 0, -8),
-                   Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
-                   "국가데이터처 SGIS · 2025년 2분기 시군구 경계")
-        p.end()
+    def ensure_cache(self, force=False):
+        current = (self.width(), self.height())
+        if force or self._cache_size != current or self.base_cache.isNull():
+            self._cache_size = current
+            self.draw_base_map()
+            self.clip_cache = self.country_clip_path()
+            self.rebuild_overlay()
+
+    def paintEvent(self, event):
+        self.ensure_cache()
+        painter = QPainter(self)
+        painter.drawPixmap(0, 0, self.base_cache)
+        painter.drawImage(0, 0, self.overlay)
+        painter.end()
+
+    def resizeEvent(self, event):
+        self._cache_size = None
+        super().resizeEvent(event)
+        self.ensure_cache(force=True)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             pos = self.widget_to_norm(event.position())
             if pos is not None:
+                self.ensure_cache()
                 self.active_stroke = {
                     "mode": self.tool,
                     "width": round(self.brush_px / max(1, self.map_rect()[2]), 6),
                     "points": [pos]
                 }
+                painter = QPainter(self.overlay)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                painter.setClipPath(self.clip_cache)
+                self.stroke_to_overlay(painter, self.active_stroke)
+                painter.end()
                 self.update()
                 event.accept()
                 return
@@ -1793,8 +1830,23 @@ class KoreaMapCanvas(QWidget):
         if self.active_stroke and (event.buttons() & Qt.MouseButton.LeftButton):
             pos = self.widget_to_norm(event.position())
             if pos is not None:
+                previous = self.active_stroke["points"][-1]
                 self.active_stroke["points"].append(pos)
-                self.update()
+                painter = QPainter(self.overlay)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                painter.setClipPath(self.clip_cache)
+                self.stroke_to_overlay(painter, self.active_stroke,
+                                       previous=previous, current=pos)
+                painter.end()
+                ox, oy, dw, dh = self.map_rect()
+                radius = max(4, self.brush_px // 2 + 3)
+                rect = QRectF(
+                    min(previous[0], pos[0]) * dw + ox - radius,
+                    min(previous[1], pos[1]) * dh + oy - radius,
+                    abs(previous[0] - pos[0]) * dw + radius * 2,
+                    abs(previous[1] - pos[1]) * dh + radius * 2
+                ).toAlignedRect()
+                self.update(rect)
                 event.accept()
                 return
         super().mouseMoveEvent(event)
