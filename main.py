@@ -1,9 +1,10 @@
-"""Laid-back Checker v0.3.0 — SWP v2.5 hybrid assessment with legacy history preserved."""
+"""Laid-back Checker v0.3.1 — SWP v2.5 hybrid assessment with legacy history preserved."""
 import sys
 import json
 import re
 import math
 import shutil
+import traceback
 import base64
 import zlib
 from pathlib import Path
@@ -18,7 +19,7 @@ from PySide6.QtWidgets import (
     QCalendarWidget, QAbstractSpinBox, QProgressBar,
     QTableWidgetItem, QHeaderView, QDialogButtonBox, QInputDialog, QDateEdit, QLayout
 )
-from PySide6.QtCore import QUrl, QDate, QRectF, QTimer
+from PySide6.QtCore import QUrl, QDate, QRectF, QTimer, QThread
 
 # SWP v2.5 is the active evaluator. SWP v2, SWP v1 and CE v1 history remain preserved.
 import swp_v2_engine
@@ -27,7 +28,7 @@ import swp_v25_engine
 import korea_map_data
 
 APP_NAME = "Laid-back Checker"
-VERSION = "v0.3.0"
+VERSION = "v0.3.1"
 
 def resource_path(relative_path):
     """Return an asset path that works both from source and PyInstaller one-file builds."""
@@ -1076,7 +1077,7 @@ class ColdSimulator(QWidget):
         model_label = QLabel("신규 분석 모델")
         model_label.setObjectName("mutedLabel")
         model_row.addWidget(model_label)
-        self.legacy_model_btn = QPushButton("CE v1 (과거 기록 참고)")
+        self.legacy_model_btn = QPushButton("Legacy · CE v1 (과거 모델)")
         self.legacy_model_btn.setCheckable(False)
         self.legacy_model_btn.setMinimumHeight(32)
         self.legacy_model_btn.clicked.connect(self.show_ce_reference_notice)
@@ -1267,8 +1268,10 @@ class ColdSimulator(QWidget):
         detail_layout.setContentsMargins(12, 10, 12, 10)
         detail_layout.setSpacing(8)
         detail_form = QFormLayout()
-        detail_form.setHorizontalSpacing(10)
+        detail_form.setHorizontalSpacing(12)
         detail_form.setVerticalSpacing(8)
+        detail_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        detail_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         detail_form.addRow("순간 최대 풍속", self.gust)
         detail_form.addRow("습도", self.humidity)
         detail_form.addRow("강수·적설", self.precip)
@@ -1280,6 +1283,10 @@ class ColdSimulator(QWidget):
         detail_layout.addLayout(detail_form)
         detail_layout.addWidget(self.indoor_measurement_toggle)
         indoor_form = QFormLayout()
+        indoor_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        indoor_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        indoor_form.setHorizontalSpacing(12)
+        indoor_form.setVerticalSpacing(8)
         indoor_form.addRow("실내 온도 (실측)", self.indoor_temp)
         indoor_form.addRow("실내 습도 (실측)", self.indoor_humidity)
         detail_layout.addLayout(indoor_form)
@@ -1287,16 +1294,26 @@ class ColdSimulator(QWidget):
         moisture_note.setWordWrap(True)
         moisture_note.setObjectName("mutedLabel")
         detail_layout.addWidget(moisture_note)
-        self.environment_details.setVisible(False)
         self.environment_toggle.toggled.connect(
             lambda checked: (
-                self.environment_details.setVisible(checked),
                 self.environment_toggle.setArrowType(
                     Qt.ArrowType.DownArrow if checked else Qt.ArrowType.RightArrow
                 )
             )
         )
-        rl.addWidget(self.environment_details)
+        environment_scroll = QScrollArea()
+        environment_scroll.setObjectName("environmentDetailsScroll")
+        environment_scroll.setWidgetResizable(True)
+        environment_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        environment_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        environment_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        environment_scroll.setMinimumHeight(150)
+        environment_scroll.setMaximumHeight(285)
+        environment_scroll.setWidget(self.environment_details)
+        environment_scroll.setVisible(False)
+        self.environment_scroll = environment_scroll
+        self.environment_toggle.toggled.connect(environment_scroll.setVisible)
+        rl.addWidget(environment_scroll)
         self.weather_profile_label = QLabel("야간 시간별 예보 미적용 · 수동 기온 입력 사용")
         self.weather_profile_label.setWordWrap(True)
         self.weather_profile_label.setObjectName("mutedLabel")
@@ -1332,8 +1349,8 @@ class ColdSimulator(QWidget):
         QMessageBox.information(
             self,
             "CE v1 · 이전 모델 기록",
-            "CE v1은 신규 분석에 사용하지 않는 보관용 이전 모델입니다.\n\n"
-            "기존 CE v1의 판정 결과와 개인 기록은 개인 기록 화면에서 그대로 확인할 수 있습니다. "
+            "Legacy는 기존 기본 혹한기 모델로, 이후 CE v1이라는 명칭으로 관리되던 이전 모델입니다.\n\n"
+            "현재 신규 분석에는 사용하지 않으며, 기존 판정 결과와 개인 기록은 개인 기록 화면에서 그대로 확인할 수 있습니다. "
             "과거 입력값으로 생성된 SWP v2 재평가 기록은 별도 항목으로 저장되며, "
             "CE v1의 원본 판정과 개인 보정 데이터는 변경되지 않습니다.\n\n"
             "새로운 혹한기 분석은 SWP v2.5로 진행됩니다."
@@ -1354,8 +1371,9 @@ class ColdSimulator(QWidget):
         root.setContentsMargins(18, 18, 18, 16)
         root.setSpacing(10)
         intro = QLabel(
-            "SWP v2.5는 신규 분석에 사용하는 통합 하이브리드 모델입니다. 기존 SWP v2·SWP v1·CE v1의 과거 판정과 기록은 원본 그대로 보존합니다. "
-            "SWP v2.5는 기존 기록을 새 모델의 학습 데이터인 것처럼 자동 변환하지 않습니다."
+            "SWP는 기존 기본 혹한기 모델을 단순히 개명한 것이 아니라, 새롭게 설계한 별도의 분석 모델입니다. "
+            "SWP v2.5는 SWP 계열의 첫 공개 모델이며, v2.5 표기는 모델 내부 버전을 나타냅니다. "
+            "기존 Legacy 기록은 원본 그대로 보존됩니다."
         )
         intro.setWordWrap(True)
         intro.setObjectName("guideText")
@@ -1365,13 +1383,14 @@ class ColdSimulator(QWidget):
         swp_card.setObjectName("guideCard")
         swp_layout = QVBoxLayout(swp_card)
         swp_layout.setContentsMargins(14, 12, 14, 12)
-        swp_title = QLabel("SWP v2.5 · 통합 하이브리드 모델")
+        swp_title = QLabel("SWP v2.5 · 신규 통합 평가 모델")
         swp_title.setObjectName("guideTitle")
         swp_body = QLabel(
-            "침낭 Comfort·Limit·Extreme 온도 경계와 매트 R-value를 핵심 제한요소로 유지하면서, 야간 시간별 기온 프로파일의 지속시간·누적 온도 부족도, "
-            "바람 진단, 습윤·지면·쉘터·환기, 체표면적 맥락과 장비 상태를 함께 표시합니다. "
-            "장비 표준값을 임의로 ℃나 인체 열저항으로 환산하지 않습니다. 시간별 노출도는 °C·h 요약이지 체온·저체온증 예측이 아닙니다. "
-            "개인 보정은 SWP v2.5 실제 야영 후 8단계 기록이 충분히 축적되기 전까지 비활성 상태입니다. 기존 SWP v2 학습 기록은 별도 보존합니다."
+            "야간 시간별 기상 변화와 지속 노출, 침낭·매트 등 장비 구성, 사용자 신체 조건 및 수면 환경을 함께 살펴보도록 설계된 모델입니다. "
+            "평가에는 장비의 공인 온도 등급과 단열 정보, 시간별 기온 프로파일, 바람·습도·강수·지면·쉘터 조건, 사용자 입력과 기록이 활용됩니다. "
+            "각 요소는 자료의 신뢰도와 구현 범위에 따라 판정 기준, 진단 또는 참고 정보로 구분됩니다. "
+            "시간별 온도 노출도는 °C·h 기반의 환경 지표이며 체온이나 저체온증을 예측하는 값이 아닙니다. "
+            "개인 보정은 SWP v2.5 실제 야영 기록이 충분히 축적되기 전까지 비활성 상태입니다."
         )
         swp_body.setObjectName("guideText")
         swp_body.setWordWrap(True)
@@ -1383,11 +1402,12 @@ class ColdSimulator(QWidget):
         ce_card.setObjectName("guideCard")
         ce_layout = QVBoxLayout(ce_card)
         ce_layout.setContentsMargins(14, 12, 14, 12)
-        ce_title = QLabel("CE v1 · Cold Engine · 이전 모델")
+        ce_title = QLabel("Legacy · CE v1 · 기존 기본 모델")
         ce_title.setObjectName("guideTitle")
         ce_body = QLabel(
-            "침낭 온도 등급 중심의 이전 판정 방식입니다. 신규 분석은 지원하지 않으며, 기존 CE v1 판정과 개인 기록은 읽기 전용으로 보존·열람합니다. "
-            "SWP v2와 SWP v2.5의 점수와 개인 보정 데이터는 서로 섞지 않습니다. 과거 SWP v2 기록은 보존용으로 열람할 수 있습니다."
+            "기존에 기본 혹한기 모델로 제공되었으며, 이후 CE v1이라는 명칭으로 변경된 모델입니다. "
+            "현재는 신규 분석에 사용하지 않고 과거 판정과 개인 기록을 읽기 전용으로 보존·열람합니다. "
+            "Legacy 원본 기록은 SWP의 평가 및 개인 보정 데이터와 별도로 관리됩니다."
         )
         ce_body.setObjectName("guideText")
         ce_body.setWordWrap(True)
@@ -2733,6 +2753,531 @@ class ColdSimulator(QWidget):
 
 
 
+class WeatherCrosscheck(QWidget):
+    """Hourly triple-check comparison across ECMWF, NOAA and DWD forecast models."""
+    LOCATIONS = [
+        ("선자령",37.721,128.735,1157,"백패킹 야영지"),
+        ("육백마지기",37.458,128.469,1200,"백패킹 야영지"),
+        ("굴업도",37.190,125.980,50,"백패킹 야영지"),
+        ("비양도",33.405,126.230,100,"백패킹 야영지"),
+        ("황매산",35.483,127.975,1100,"백패킹 야영지"),
+        ("민주지산",36.050,127.850,1241,"백패킹 야영지"),
+        ("태백산",37.096,128.915,1567,"백패킹 야영지"),
+        ("대관령",37.677,128.718,832,"백패킹 야영지"),
+        ("명지산",37.941,127.494,1267,"백패킹 야영지"),
+        ("한라산 어리목",33.393,126.496,970,"백패킹 야영지"),
+        ("난지캠핑장",37.571,126.876,20,"캠핑장"),
+        ("노을캠핑장",37.572,126.874,80,"캠핑장"),
+        ("중랑캠핑숲",37.606,127.109,40,"캠핑장"),
+        ("자라섬 캠핑장",37.819,127.522,60,"캠핑장"),
+        ("연곡해변 캠핑장",37.864,128.850,10,"캠핑장"),
+        ("망상오토캠핑장",37.590,129.090,10,"캠핑장"),
+        ("학암포 오토캠핑장",36.899,126.190,10,"캠핑장"),
+        ("대천해수욕장 캠핑장",36.310,126.510,10,"캠핑장"),
+        ("월악산 닷돈재 야영장",36.850,128.090,300,"캠핑장"),
+        ("지리산 달궁 야영장",35.350,127.570,600,"캠핑장"),
+    ]
+    MODELS = [
+        ("ECMWF IFS", "ecmwf_ifs025"),
+        ("NOAA GFS", "gfs_seamless"),
+        ("DWD ICON", "icon_seamless"),
+    ]
+
+    def __init__(self, save_path=None, parent=None):
+        super().__init__(parent)
+        self.save_path = Path(save_path) if save_path else None
+        self.favorites = set()
+        self.worker = None
+        self.load_favorites()
+        outer=QVBoxLayout(self); outer.setContentsMargins(26,26,28,24); outer.setSpacing(10)
+        head=QHBoxLayout()
+        titles=QVBoxLayout()
+        eyebrow=QLabel("LAID-BACK CHECKER  /  MODULE"); eyebrow.setObjectName("eyebrow")
+        title=QLabel("WEATHER CROSSCHECK"); title.setObjectName("moduleTitle")
+        desc=QLabel("선택한 장소의 시간별 수치예보 모델을 비교합니다.")
+        desc.setObjectName("moduleDesc")
+        titles.addWidget(eyebrow); titles.addWidget(title); titles.addWidget(desc)
+        head.addLayout(titles); head.addStretch(1)
+        outer.addLayout(head)
+
+        controls = QFrame()
+        controls.setObjectName("gearPanel")
+        control_layout = QVBoxLayout(controls)
+        control_layout.setContentsMargins(14, 12, 14, 12)
+        control_layout.setSpacing(9)
+
+        self.place = QComboBox()
+        for name, lat, lon, alt, kind in self.LOCATIONS:
+            self.place.addItem(f"{name} · {kind}", (name, lat, lon, alt, kind))
+        self.place.setMinimumWidth(180)
+        self.date_pick = WholeFieldDateEdit()
+        self.date_pick.setDisplayFormat("yyyy-MM-dd")
+        today = QDate.currentDate()
+        self.date_pick.setDate(today)
+        self.date_pick.setMinimumDate(today)
+        self.date_pick.setMaximumDate(today.addDays(15))
+        self.date_pick.setToolTip("오늘부터 15일 이내의 예보 날짜를 선택할 수 있습니다.")
+        self.date_pick.setMinimumWidth(126)
+        self.fav = QPushButton("☆ 즐겨찾기")
+        self.fav.setObjectName("secondaryButton")
+
+        self.model_pick = QComboBox()
+        self.model_pick.addItem("유럽 · ECMWF", "ECMWF IFS")
+        self.model_pick.addItem("미국 · NOAA", "NOAA GFS")
+        self.model_pick.addItem("독일 · DWD", "DWD ICON")
+        self.model_pick.setMinimumWidth(150)
+        self.model_pick.setToolTip("기본 예보 화면에 표시할 모델을 선택합니다.")
+        self.model_pick.currentIndexChanged.connect(self.render_cached_forecast)
+
+        self.triple_btn = QPushButton("트리플 체킹")
+        self.triple_btn.setObjectName("secondaryButton")
+        self.triple_btn.setCheckable(True)
+        self.triple_btn.setToolTip("불러온 3개 모델 자료를 간소 비교 화면으로 전환합니다. 추가 API를 호출하지 않습니다.")
+        self.triple_mode = False
+        self.cached_results = None
+        self.cached_indexes = None
+        self.cached_times = None
+        self.cached_requested_name = ""
+        self.cached_start = None
+        self.cached_end = None
+        self.triple_btn.toggled.connect(self.set_triple_mode)
+        self.fetch = QPushButton("예보 불러오기")
+        self.fetch.setObjectName("primaryButton")
+        self.fetch.clicked.connect(self.load_forecast)
+        self.send_to_simulator_btn = QPushButton("시뮬레이터로 보내기")
+        self.send_to_simulator_btn.setObjectName("secondaryButton")
+        self.send_to_simulator_btn.setEnabled(False)
+        self.send_to_simulator_btn.setToolTip("선택한 예보 모델의 04:00~다음 날 04:00 시간별 자료를 SWP v2.5로 전달합니다.")
+        self.send_to_simulator_btn.clicked.connect(self.send_to_simulator)
+
+        row1 = QHBoxLayout()
+        row1.setSpacing(8)
+        row1.addWidget(QLabel("장소"))
+        row1.addWidget(self.place, 1)
+        row1.addWidget(QLabel("날짜"))
+        row1.addWidget(self.date_pick)
+        row1.addWidget(self.fav)
+        control_layout.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        row2.setSpacing(8)
+        row2.addWidget(QLabel("표시 모델"))
+        row2.addWidget(self.model_pick)
+        row2.addWidget(self.triple_btn)
+        row2.addStretch(1)
+        row2.addWidget(self.send_to_simulator_btn)
+        row2.addWidget(self.fetch)
+        control_layout.addLayout(row2)
+        outer.addWidget(controls)
+
+        self.status=QLabel("장소를 선택하고 예보 불러오기를 눌러주세요.")
+        self.status.setObjectName("mutedLabel"); outer.addWidget(self.status)
+        self.table=QTableWidget(0,9)
+        self.table.setHorizontalHeaderLabels(["시간","날씨","기온","풍속","돌풍","강수확률","강수량","습도","적설"])
+        header_view = self.table.horizontalHeader()
+        header_view.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header_view.setDefaultSectionSize(112)
+        header_view.setMinimumSectionSize(96)
+        header_view.setStretchLastSection(False)
+        self.table.setColumnWidth(0, 132)
+        self.table.setColumnWidth(1, 124)
+        self.table.verticalHeader().setDefaultSectionSize(38)
+        self.table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
+        self.table.setVerticalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
+        self.table.setAlternatingRowColors(True)
+        self.table.setWordWrap(False)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.table.setObjectName("weatherTable")
+        self.table.setStyleSheet("QTableWidget#weatherTable { gridline-color: #343b34; } QHeaderView::section { padding: 7px 5px; font-size: 10px; font-weight: 600; } QTableWidget::item { padding: 4px 5px; }")
+        outer.addWidget(self.table,1)
+
+        self.source=QLabel("자료 출처: Open-Meteo · ECMWF / NOAA / DWD 모델별 자료. CC BY 4.0.")
+        self.source.setObjectName("mutedLabel"); outer.addWidget(self.source)
+        self.place.currentIndexChanged.connect(self.update_favorite_button)
+        self.fav.clicked.connect(self.toggle_favorite)
+        self.update_favorite_button()
+
+    def set_triple_mode(self, enabled):
+        # View-only toggle: never starts a worker or makes a network request.
+        if enabled and (not self.cached_results or not self.cached_times):
+            self.triple_btn.blockSignals(True)
+            self.triple_btn.setChecked(False)
+            self.triple_btn.blockSignals(False)
+            self.status.setText("먼저 '예보 불러오기'를 눌러 3개 모델의 자료를 받아주세요.")
+            return
+        self.triple_mode = bool(enabled)
+        self.triple_btn.setText("기본 보기" if self.triple_mode else "트리플 체킹")
+        self.model_pick.setEnabled(not self.triple_mode)
+        self.render_cached_forecast()
+
+    def load_favorites(self):
+        if not self.save_path:
+            return
+        try:
+            data=json.loads(self.save_path.read_text(encoding="utf-8")) if self.save_path.exists() else {}
+            favorites=data.get("weather_favorites", []) if isinstance(data,dict) else []
+            self.favorites={x for x in favorites if isinstance(x,str)} if isinstance(favorites,list) else set()
+        except Exception:
+            self.favorites=set()
+
+    def save_favorites(self):
+        if not self.save_path:
+            return
+        data={}
+        try:
+            if self.save_path.exists(): data=json.loads(self.save_path.read_text(encoding="utf-8"))
+        except Exception: data={}
+        if not isinstance(data, dict):
+            data={}
+        data["weather_favorites"]=sorted(self.favorites)
+        self.save_path.parent.mkdir(parents=True,exist_ok=True)
+        temp_path=self.save_path.with_suffix(self.save_path.suffix + ".tmp")
+        temp_path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+        temp_path.replace(self.save_path)
+
+    def update_favorite_button(self):
+        if not hasattr(self,"fav") or not self.place.currentData(): return
+        name=self.place.currentData()[0]
+        self.fav.setText("★ 즐겨찾기 해제" if name in self.favorites else "☆ 즐겨찾기 추가")
+
+    def toggle_favorite(self):
+        name=self.place.currentData()[0]
+        if name in self.favorites: self.favorites.remove(name)
+        else: self.favorites.add(name)
+        self.save_favorites()
+        self.update_favorite_button()
+
+    def load_forecast(self):
+        if self.triple_btn.isChecked():
+            self.triple_btn.setChecked(False)
+        self._start_forecast()
+
+    def _start_forecast(self):
+        from PySide6.QtCore import QThread, Signal
+        from urllib.parse import urlencode
+        import urllib.request, json as _json
+        loc=self.place.currentData()
+        name,lat,lon,alt,kind=loc
+        selected_date=self.date_pick.date().toString("yyyy-MM-dd")
+        if self.worker is not None and self.worker.isRunning():
+            return
+        self.fetch.setEnabled(False)
+        self.status.setText(f"{name} 예보를 가져오는 중…")
+        class Worker(QThread):
+            done=Signal(object, str, str, str)
+            def run(worker_self):
+                result={}
+                errors=[]
+                for label,model in self.MODELS:
+                    params={
+                        "latitude":lat,"longitude":lon,"elevation":alt,
+                        "hourly":"temperature_2m,wind_speed_10m,wind_gusts_10m,precipitation_probability,precipitation,relative_humidity_2m,snowfall,weather_code",
+                        "forecast_days":16,"timezone":"Asia/Seoul","wind_speed_unit":"ms",
+                        "models":model
+                    }
+                    url="https://api.open-meteo.com/v1/forecast?"+urlencode(params)
+                    try:
+                        req=urllib.request.Request(url,headers={"User-Agent":"Laid-back-Checker/0.1"})
+                        with urllib.request.urlopen(req,timeout=25) as resp:
+                            result[label]=_json.loads(resp.read().decode("utf-8"))
+                    except Exception as e:
+                        errors.append(f"{label}: {e}")
+                worker_self.done.emit(result,"; ".join(errors),name,selected_date)
+        self.worker=Worker(self)
+        self.worker.done.connect(self.show_forecast)
+        self.worker.start()
+
+    def show_forecast(self, results, errors, requested_name, selected_date):
+        self.fetch.setEnabled(True)
+        if not results:
+            self.status.setText("예보를 가져오지 못했습니다. 인터넷 연결을 확인해 주세요. " + errors)
+            return
+        model_indexes, valid_results = {}, {}
+        for model, data in results.items():
+            if not isinstance(data, dict):
+                continue
+            hourly = data.get("hourly")
+            if not isinstance(hourly, dict) or not isinstance(hourly.get("time"), list):
+                continue
+            valid_results[model] = data
+            model_indexes[model] = {stamp: i for i, stamp in enumerate(hourly["time"]) if isinstance(stamp, str)}
+        if not valid_results:
+            self.status.setText("모델 응답 형식이 올바르지 않습니다. " + errors)
+            return
+        from datetime import datetime, timedelta
+        start = datetime.fromisoformat(selected_date).replace(hour=4, minute=0, second=0, microsecond=0)
+        end = start + timedelta(days=1)
+        stamps = sorted({stamp for lookup in model_indexes.values() for stamp in lookup
+                         if start <= datetime.fromisoformat(stamp) < end})
+        if not stamps:
+            self.status.setText("요청한 시간 범위의 예보 데이터가 없습니다.")
+            return
+        self.cached_results, self.cached_indexes, self.cached_times = valid_results, model_indexes, stamps
+        self.cached_requested_name, self.cached_start, self.cached_end = requested_name, start, end
+        self.send_to_simulator_btn.setEnabled(True)
+        self.render_cached_forecast()
+
+    def send_to_simulator(self):
+        if not self.cached_results or not self.cached_times or not self.save_path:
+            QMessageBox.information(self, "전달할 예보 없음", "먼저 예보를 불러와 주세요.")
+            return
+        selected = self.model_pick.currentData()
+        model_order = [selected] if selected in self.cached_results else []
+        if not model_order:
+            model_order = [name for name in ("ECMWF IFS", "NOAA GFS", "DWD ICON") if name in self.cached_results]
+        if not model_order:
+            QMessageBox.warning(self, "모델 자료 없음", "선택한 모델의 시간별 자료가 없습니다.")
+            return
+        model = model_order[0]
+        hourly = self.cached_results[model].get("hourly", {})
+        indexes = self.cached_indexes.get(model, {})
+        profile = []
+        fields = {
+            "temperature_c": "temperature_2m",
+            "wind_m_s": "wind_speed_10m",
+            "gust_m_s": "wind_gusts_10m",
+            "humidity_pct": "relative_humidity_2m",
+            "precipitation_mm": "precipitation",
+            "precipitation_probability_pct": "precipitation_probability",
+            "snowfall_cm": "snowfall",
+        }
+        for stamp in self.cached_times:
+            idx = indexes.get(stamp)
+            if idx is None:
+                continue
+            point = {"time": stamp}
+            for target, source in fields.items():
+                values = hourly.get(source, [])
+                point[target] = values[idx] if isinstance(values, list) and idx < len(values) else None
+            if point.get("temperature_c") is not None:
+                profile.append(point)
+        if len(profile) < 2:
+            QMessageBox.warning(self, "예보 자료 부족", "SWP에 전달할 시간별 기온 자료가 충분하지 않습니다.")
+            return
+        try:
+            payload = json.loads(self.save_path.read_text(encoding="utf-8")) if self.save_path.exists() else {}
+            if not isinstance(payload, dict):
+                payload = {}
+            model_label = {"ECMWF IFS": "ECMWF", "NOAA GFS": "NOAA", "DWD ICON": "DWD"}.get(model, model)
+            payload["swp25_night_profile"] = {
+                "profile": profile,
+                "location": self.cached_requested_name,
+                "date": self.cached_start.strftime("%Y-%m-%d"),
+                "model_label": model_label,
+                "source": "Open-Meteo",
+            }
+            self.save_path.parent.mkdir(parents=True, exist_ok=True)
+            temp_path = self.save_path.with_suffix(self.save_path.suffix + ".tmp")
+            temp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            temp_path.replace(self.save_path)
+        except Exception as exc:
+            QMessageBox.critical(self, "전달 실패", f"예보를 저장하지 못했습니다.\n{exc}")
+            return
+        QMessageBox.information(
+            self, "전달 완료",
+            f"{self.cached_requested_name} · {self.cached_start:%Y-%m-%d} 야간 예보 {len(profile)}개 시점을 저장했습니다.\n"
+            "혹한기 시뮬레이터에서 '최근 야간 예보 불러오기'를 누르세요."
+        )
+
+    def _weather_summary(self, stamp, models=None):
+        """Return a compact icon/label from the selected model(s)."""
+        model_categories = []
+        models = list(models) if models is not None else list(self.cached_results or {})
+        priority = {"맑음": 0, "흐림": 1, "비": 2, "눈": 3, "천둥": 4}
+        icons = {"맑음": "☀", "흐림": "☁", "비": "☂", "눈": "❄", "천둥": "⚡"}
+        snow_codes = {71, 73, 75, 77, 85, 86}
+        rain_codes = {51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82}
+        thunder_codes = {95, 96, 97, 99}
+
+        for model in models:
+            data = self.cached_results.get(model, {})
+            hourly = data.get("hourly", {})
+            idx = self.cached_indexes.get(model, {}).get(stamp)
+            if idx is None:
+                continue
+
+            def value(key):
+                values = hourly.get(key, [])
+                return values[idx] if isinstance(values, list) and idx < len(values) else None
+
+            code = value("weather_code")
+            snow = value("snowfall")
+            amount = value("precipitation")
+            probability = value("precipitation_probability")
+            category = None
+
+            if isinstance(code, (int, float)):
+                code = int(code)
+                if code in thunder_codes:
+                    category = "천둥"
+                elif code in snow_codes or (isinstance(snow, (int, float)) and snow > 0):
+                    category = "눈"
+                elif code in rain_codes:
+                    category = "비"
+                elif code in (0, 1):
+                    category = "맑음"
+                elif code in (2, 3, 45, 48):
+                    category = "흐림"
+
+            if category is None:
+                if isinstance(snow, (int, float)) and snow > 0:
+                    category = "눈"
+                elif isinstance(amount, (int, float)) and amount > 0:
+                    category = "비"
+                elif isinstance(probability, (int, float)) and probability >= 60:
+                    category = "비"
+            if category:
+                model_categories.append(category)
+
+        if not model_categories:
+            category = "흐림"
+        else:
+            counts = {}
+            for category_item in model_categories:
+                counts[category_item] = counts.get(category_item, 0) + 1
+            category = max(counts, key=lambda name: (counts[name], priority.get(name, 0)))
+        return f"{icons[category]} {category}"
+
+    def render_cached_forecast(self, *_):
+        if not self.cached_results or not self.cached_times:
+            return
+
+        from datetime import datetime
+
+        results = self.cached_results
+        indexes = self.cached_indexes
+        stamps = self.cached_times
+        model_order = ["ECMWF IFS", "NOAA GFS", "DWD ICON"]
+        available_models = [model for model in model_order if model in results]
+        model_labels = {"ECMWF IFS": "ECMWF", "NOAA GFS": "NOAA", "DWD ICON": "DWD"}
+        fields = [
+            ("temperature_2m", "기온", "°C"),
+            ("wind_speed_10m", "풍속", "m/s"),
+            ("wind_gusts_10m", "돌풍", "m/s"),
+            ("precipitation_probability", "강수확률", "%"),
+            ("precipitation", "강수량", "mm"),
+            ("relative_humidity_2m", "습도", "%"),
+            ("snowfall", "적설", "cm"),
+        ]
+
+        if self.triple_mode:
+            models = available_models
+        else:
+            selected = self.model_pick.currentData()
+            if selected not in available_models:
+                selected = available_models[0]
+                idx = self.model_pick.findData(selected)
+                if idx >= 0:
+                    self.model_pick.blockSignals(True)
+                    self.model_pick.setCurrentIndex(idx)
+                    self.model_pick.blockSignals(False)
+            models = [selected]
+
+        headers = ["시간", "날씨"] + [f"{label} ({unit})" for _, label, unit in fields]
+        self.table.setUpdatesEnabled(False)
+        self.table.clearContents()
+        self.table.setColumnCount(len(headers))
+        self.table.setHorizontalHeaderLabels(headers)
+        self.table.setRowCount(len(stamps))
+
+        for row, stamp in enumerate(stamps):
+            dt = datetime.fromisoformat(stamp)
+            self.table.setItem(row, 0, QTableWidgetItem(dt.strftime("%m/%d  %H:%M")))
+            weather_item = QTableWidgetItem(self._weather_summary(stamp, models))
+            weather_item.setToolTip("선택된 모델" if not self.triple_mode else "유럽·미국·독일 모델의 날씨 코드를 종합한 참고 표시입니다.")
+            self.table.setItem(row, 1, weather_item)
+
+            for col, (key, label, unit) in enumerate(fields, start=2):
+                values_for_models = []
+                for model in models:
+                    hourly = results.get(model, {}).get("hourly", {})
+                    idx = indexes.get(model, {}).get(stamp)
+                    values = hourly.get(key, [])
+                    value = values[idx] if isinstance(values, list) and idx is not None and idx < len(values) else None
+                    values_for_models.append((model, value))
+
+                if self.triple_mode:
+                    lines = []
+                    tips = []
+                    for model, value in values_for_models:
+                        short = model_labels.get(model, model)
+                        if isinstance(value, (int, float)):
+                            rendered = f"{value:.2f}" if key == "precipitation" else f"{value:.1f}"
+                            lines.append(f"{short}  {rendered}")
+                            tips.append(f"{model}: {rendered} {unit}")
+                        else:
+                            lines.append(f"{short}  —")
+                            tips.append(f"{model}: 자료 없음")
+                    item = QTableWidgetItem("\n".join(lines))
+                    item.setToolTip("\n".join(tips))
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                else:
+                    model, value = values_for_models[0]
+                    if isinstance(value, (int, float)):
+                        rendered = f"{value:.2f}" if key == "precipitation" else f"{value:.1f}"
+                        text = rendered
+                        tip = f"{model}: {rendered} {unit}"
+                    else:
+                        text = "—"
+                        tip = f"{model}: 자료 없음"
+                    item = QTableWidgetItem(text)
+                    item.setToolTip(tip)
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.table.setItem(row, col, item)
+
+            self.table.setRowHeight(row, 82 if self.triple_mode else 46)
+
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setMinimumSectionSize(108)
+        header.setDefaultSectionSize(138 if self.triple_mode else 128)
+        header.setStretchLastSection(False)
+        self.table.setColumnWidth(0, 132)
+        self.table.setColumnWidth(1, 124)
+        for col in range(2, len(headers)):
+            self.table.setColumnWidth(col, 154 if self.triple_mode else 146)
+
+        self.table.verticalHeader().setVisible(False)
+        self.table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
+        self.table.setVerticalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.table.setWordWrap(self.triple_mode)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        self.table.setStyleSheet("""
+            QTableWidget#weatherTable {
+                background:#1b211c; color:#e5e8de; border:1px solid #354036;
+                border-radius:12px; gridline-color:transparent;
+                selection-background-color:#394a38; font-size:12px;
+            }
+            QHeaderView::section {
+                background:#283229; color:#bfc9b8; padding:12px 8px;
+                border:0; border-bottom:1px solid #455044;
+                font-size:12px; font-weight:600;
+            }
+            QTableWidget::item { padding:8px 7px; border-bottom:1px solid #303a31; }
+        """)
+        self.table.setUpdatesEnabled(True)
+
+        models_text = "3개 모델 트리플 체킹" if self.triple_mode else f"{model_labels.get(models[0], models[0])} 단일 모델"
+        self.status.setText(
+            f"{self.cached_requested_name} · {models_text} · "
+            f"{self.cached_start:%Y-%m-%d} 04:00 ~ {self.cached_end:%m-%d} 04:00"
+        )
+        if self.triple_mode:
+            self.source.setText(
+                "각 수치 칸에 유럽 ECMWF · 미국 NOAA · 독일 DWD 순서로 표시합니다. "
+                "이미 불러온 응답만 사용하며 트리플 체킹 전환 시 추가 API를 호출하지 않습니다. · Open-Meteo · CC BY 4.0"
+            )
+        else:
+            self.source.setText(
+                f"현재 표시: {model_labels.get(models[0], models[0])} 단일 모델. "
+                "트리플 체킹을 누르면 불러온 세 모델을 추가 API 없이 비교합니다. · Open-Meteo · CC BY 4.0"
+            )
+
+
 class RestrictionMap(QWidget):
     """Lightweight offline map with a simple annotation toolset."""
     def __init__(self, parent=None):
@@ -2945,32 +3490,40 @@ class KoreaMapCanvas(QWidget):
             if not mask_image.isNull() else QImage()
         )
         self.map_load_ok = not self.map_source.isNull()
+        # Load the large vector boundary dataset off the UI thread. The raster
+        # map is available immediately, so opening the map never waits for 100k+
+        # geometry vertices to be converted into QPainterPath objects.
         self.vector_paths = []
         self.vector_map_ok = False
-        try:
-            # Build vector paths once from the bundled, simplified SGIS dataset.
-            # They replace blurry raster boundaries after zooming, while strokes
-            # continue to use normalized source coordinates for stable persistence.
-            raw = zlib.decompress(base64.b64decode(korea_map_data.DATA_B64))
-            features = json.loads(raw.decode("utf-8")).get("f", [])
-            for feature in features:
-                path = QPainterPath()
-                path.setFillRule(Qt.FillRule.OddEvenFill)
-                for polygon in feature.get("p", []):
-                    for ring in polygon:
-                        if len(ring) < 3:
-                            continue
-                        x0, y0 = ring[0]
-                        path.moveTo(float(x0), float(y0))
-                        for x, y in ring[1:]:
-                            path.lineTo(float(x), float(y))
-                        path.closeSubpath()
-                if not path.isEmpty():
-                    self.vector_paths.append(path)
-            self.vector_map_ok = bool(self.vector_paths)
-        except (ValueError, TypeError, KeyError, zlib.error, json.JSONDecodeError):
-            self.vector_paths = []
-            self.vector_map_ok = False
+        class VectorMapLoader(QThread):
+            loaded = Signal(object)
+
+            def run(loader_self):
+                paths = []
+                try:
+                    raw = zlib.decompress(base64.b64decode(korea_map_data.DATA_B64))
+                    features = json.loads(raw.decode("utf-8")).get("f", [])
+                    for feature in features:
+                        path = QPainterPath()
+                        path.setFillRule(Qt.FillRule.OddEvenFill)
+                        for polygon in feature.get("p", []):
+                            for ring in polygon:
+                                if len(ring) < 3:
+                                    continue
+                                x0, y0 = ring[0]
+                                path.moveTo(float(x0), float(y0))
+                                for x, y in ring[1:]:
+                                    path.lineTo(float(x), float(y))
+                                path.closeSubpath()
+                        if not path.isEmpty():
+                            paths.append(path)
+                except Exception:
+                    paths = []
+                loader_self.loaded.emit(paths)
+
+        self._vector_worker = VectorMapLoader(self)
+        self._vector_worker.loaded.connect(self._on_vector_map_loaded)
+        self._vector_worker.start()
 
         source_size = self.map_source.size() if self.map_load_ok else QSize(1, 1)
         self.overlay = QImage(source_size, QImage.Format.Format_ARGB32_Premultiplied)
@@ -2984,6 +3537,13 @@ class KoreaMapCanvas(QWidget):
         self.stroke_path = app_dir / "map_paint.json"
         self.load_strokes()
         self.rebuild_overlay()
+
+    def _on_vector_map_loaded(self, paths):
+        self.vector_paths = paths if isinstance(paths, list) else []
+        self.vector_map_ok = bool(self.vector_paths)
+        self._cache_size = None
+        self.ensure_cache(force=True)
+        self.update()
 
     def set_tool(self, tool):
         self.tool = "erase" if tool == "erase" else "paint"
@@ -3867,13 +4427,32 @@ class MainWindow(QMainWindow):
 
     def change_page(self, index):
         # Lazy construction prevents unused pages from consuming startup time and RAM.
+        # Keep the current page alive if an optional module fails to initialize.
         if index not in self.pages and index in self.page_factories:
-            placeholder = self.stack.widget(index)
-            page = self.page_factories[index]()
-            self.stack.removeWidget(placeholder)
-            placeholder.deleteLater()
-            self.stack.insertWidget(index, page)
-            self.pages[index] = page
+            try:
+                placeholder = self.stack.widget(index)
+                page = self.page_factories[index]()
+                self.stack.removeWidget(placeholder)
+                placeholder.deleteLater()
+                self.stack.insertWidget(index, page)
+                self.pages[index] = page
+            except Exception as exc:
+                details = traceback.format_exc()
+                log_path = Path(QStandardPaths.writableLocation(
+                    QStandardPaths.StandardLocation.AppLocalDataLocation
+                )) / "startup_errors.log"
+                try:
+                    log_path.parent.mkdir(parents=True, exist_ok=True)
+                    with log_path.open("a", encoding="utf-8") as handle:
+                        handle.write(f"\n--- page {index} initialization failure ---\n{details}\n")
+                except Exception:
+                    pass
+                QMessageBox.critical(
+                    self, "화면을 열지 못했습니다",
+                    f"요청한 화면을 초기화하지 못했습니다.\n{exc}\n\n"
+                    f"오류 기록: {log_path}"
+                )
+                return
         self.current_index = index
         self.stack.setCurrentIndex(index)
         for btn in self.nav_buttons:

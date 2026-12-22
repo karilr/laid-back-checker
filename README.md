@@ -1,6 +1,6 @@
-# Laid-back Checker v0.3.0
+# Laid-back Checker v0.3.1
 
-Windows desktop toolkit for camping and backpacking. This release introduces **SWP v2.5** as the active integrated cold-weather assessment model. **CE v1** and earlier **SWP v1** records remain available as read-only historical data.
+Windows desktop toolkit for camping and backpacking. This release introduces **SWP v2.5** as the active integrated cold-weather assessment model. **Legacy (formerly labeled CE v1)** and earlier **SWP v1** records remain available as read-only historical data. SWP v2.5 is the first publicly released SWP model.
 
 ## Included modules
 
@@ -9,7 +9,7 @@ Windows desktop toolkit for camping and backpacking. This release introduces **S
 - Personal calibration records: SWP v2.5 post-trip cold-experience observations (1–8), progress display, manual re-rating of migrated historical experiences, and selective deletion. Earlier SWP v2 and CE v1 records remain separately preserved.
 - Tent metadata: save manufacturer-listed occupancy (1P / 2P / 3P / 4P+) and wall construction; the Cold Simulator loads registered tent details and separately compares actual occupancy. Capacity overflow is contextual guidance, not an automatic cold-suitability score penalty.
 - Cold Simulator: SWP v2.5 integrates bag/pad boundaries, hourly night-weather exposure diagnostics, user context, tent metadata, and optional measured indoor temperature/humidity for indoor-air dew-point calculation only; older models remain historical.
-- Camp Restriction Map: offline SGIS boundary map with vector redraw while zoomed (up to 400%), pan, and locally saved annotations. It does not automatically identify legal camping-ban areas.
+- Camp Restriction Map: offline SGIS boundary map with background-loaded vector redraw while zoomed (up to 400%), pan, and locally saved annotations. It does not automatically identify legal camping-ban areas.
 - Camping Guide: searchable glossary for common camping and backpacking terms.
 - Settings: JSON data backup and restore.
 
@@ -87,13 +87,13 @@ Historical 0–4 experience scores are **not automatically converted** to the ne
 
 CE feature arrays and SWP v1 feature arrays are not reused as SWP v2 predictors. The v2 feature schema is rebuilt from raw saved inputs. Historical ratings are eligible for v2 training only after the user explicitly assigns an 1–8 experience level and the complete v2 inputs are present.
 
-### CE v1 (read-only historical model)
+### Legacy · formerly CE v1 (read-only historical model)
 
-CE v1 retains the earlier sleeping-bag temperature comparison and its existing 0–4 personal-calibration calculation only for historical reference. New CE v1 assessments are disabled. Existing CE results, coefficients and records remain preserved and are not mixed with SWP v2.
+The original basic cold-weather model was later labeled CE v1. Legacy retains the earlier sleeping-bag temperature comparison and its existing 0–4 personal-calibration calculation only for historical reference. New CE v1 assessments are disabled. Existing CE results, coefficients and records remain preserved and are not mixed with SWP v2.
 
 ## Data separation and migration safety
 
-- The internal historical identifier `legacy` is retained for backward compatibility and displayed as **CE v1**.
+- The internal historical identifier `legacy` is retained for backward compatibility. It refers to the original basic cold-weather model, later labeled **CE v1**, and is now presented as **Legacy · CE v1**.
 - CE v1 is read-only in the product: the CE button opens an archive notice and cannot start a new CE assessment. Historical CE calibration summaries may be shown for reference, using only CE v1 / legacy records and the original `features` field; they are never used by SWP v2.
 - SWP v1 historical records retain their old 0–4 scale and are shown as preserved history unless copied and re-rated for SWP v2.
 - SWP v2 ordinal Ridge calibration uses only records tagged `prediction_model="swp_v2"` with `swp_features_v2` and an explicit 1–8 target.
@@ -110,7 +110,7 @@ The offline map supports wheel / toolbar zoom to 400%, double-click zoom, `+` / 
 
 ## Build on GitHub Actions
 
-Push the project to the `main` branch or manually run **Build Windows EXE** from the Actions tab. Download the artifact named `Laid-back-Checker-Windows-v0.3.0` after the workflow succeeds.
+Push the project to the `main` branch or manually run **Build Windows EXE** from the Actions tab. Download the artifact named `Laid-back-Checker-Windows-v0.3.1` after the workflow succeeds.
 
 ## Tests
 
