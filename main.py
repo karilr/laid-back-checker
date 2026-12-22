@@ -136,13 +136,21 @@ class WholeFieldDateEdit(QDateEdit):
         popup.setStyleSheet("""
             QDialog#dateCalendarPopup { background:#1e251f; border:1px solid #465044; border-radius:10px; }
             QCalendarWidget QWidget { background:#1e251f; color:#e8e9e1; }
-            QCalendarWidget QToolButton { color:#e8e9e1; background:#283229; border:0; padding:6px; }
-            QCalendarWidget QAbstractItemView { background:#171b17; color:#e8e9e1;
-                selection-background-color:#71845a; selection-color:#ffffff; }
+            QCalendarWidget QToolButton {
+                color:#e8e9e1; background:#283229; border:0;
+                min-width:30px; min-height:26px; padding:3px 5px;
+            }
+            QCalendarWidget QAbstractItemView {
+                background:#171b17; color:#e8e9e1; font-size:12px;
+                selection-background-color:#71845a; selection-color:#ffffff;
+            }
+            QCalendarWidget QAbstractItemView::item { padding:2px; }
         """)
         layout = QVBoxLayout(popup)
         layout.setContentsMargins(6, 6, 6, 6)
         calendar = QCalendarWidget(popup)
+        # Keep two-digit dates from being elided in the compact calendar popup.
+        calendar.setMinimumSize(336, 270)
         calendar.setGridVisible(False)
         calendar.setNavigationBarVisible(True)
         calendar.setMinimumDate(self.minimumDate())
@@ -3768,38 +3776,38 @@ class MainWindow(QMainWindow):
             background: #171e18;
         }
         QDoubleSpinBox {
-            background: #d0d8b5;
-            color: #263021;
-            border: 1px solid #9aa77d;
+            background: #141a15;
+            color: #e8e9e1;
+            border: 1px solid #394638;
             border-radius: 8px;
             padding: 6px 28px 6px 9px;
-            selection-background-color: #596b46;
+            selection-background-color: #536745;
             selection-color: #ffffff;
         }
         QDoubleSpinBox:focus {
-            background: #e0e7c7;
-            color: #263021;
-            border: 1px solid #788c5d;
+            background: #171e18;
+            color: #e8e9e1;
+            border: 1px solid #82966a;
         }
         QDoubleSpinBox::up-button {
             subcontrol-origin: border;
             subcontrol-position: top right;
             width: 23px;
-            border-left: 1px solid #9aa77d;
-            border-bottom: 1px solid #9aa77d;
+            border-left: 1px solid #53634a;
+            border-bottom: 1px solid #53634a;
             border-top-right-radius: 7px;
-            background: #b6c493;
+            background: #354332;
         }
         QDoubleSpinBox::down-button {
             subcontrol-origin: border;
             subcontrol-position: bottom right;
             width: 23px;
-            border-left: 1px solid #9aa77d;
+            border-left: 1px solid #53634a;
             border-bottom-right-radius: 7px;
-            background: #b6c493;
+            background: #354332;
         }
         QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {
-            background: #c4d0a1;
+            background: #42513a;
         }
         QDoubleSpinBox::up-arrow {
             image: none;
@@ -3807,7 +3815,7 @@ class MainWindow(QMainWindow):
             height: 0px;
             border-left: 5px solid transparent;
             border-right: 5px solid transparent;
-            border-bottom: 6px solid #263021;
+            border-bottom: 6px solid #d1dac5;
         }
         QDoubleSpinBox::down-arrow {
             image: none;
@@ -3815,7 +3823,7 @@ class MainWindow(QMainWindow):
             height: 0px;
             border-left: 5px solid transparent;
             border-right: 5px solid transparent;
-            border-top: 6px solid #263021;
+            border-top: 6px solid #d1dac5;
         }
         QComboBox::drop-down, QDateEdit::drop-down {
             border: 0;
