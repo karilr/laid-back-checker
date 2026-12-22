@@ -34,6 +34,37 @@ def app_icon():
     return QIcon(str(resource_path("assets/app_icon.png")))
 
 
+class VerticalArrowDoubleSpinBox(QDoubleSpinBox):
+    """Numeric input with explicit vertical increment/decrement controls."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
+        self.setAccelerated(True)
+        self.setKeyboardTracking(False)
+        self.setMinimumHeight(36)
+
+
+def clean_gear_note(value):
+    """Remove obsolete instructional defaults while preserving user-written notes."""
+    note = str(value or "").strip()
+    legacy_defaults = {
+        "기본 스펙을 적어주세요",
+        "기본 스펙을 입력해 주세요",
+        "기본 항목입니다. 실제 제품명·무게·계절을 입력해 주세요.",
+        "기본 항목입니다. 실제 제품명과 Comfort / Limit / Extreme 온도를 입력해 주세요.",
+        "기본 항목입니다. 실제 제품명과 R-value를 입력해 주세요.",
+        "기본 항목입니다. 실제 제품명과 용량을 입력해 주세요.",
+    }
+    if note in legacy_defaults or note.startswith("기본 항목입니다."):
+        return ""
+    return note
+
+
+def normalize_result_text(value):
+    """Render escaped newline sequences as actual line breaks in result labels."""
+    return str(value or "").replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "\n")
+
+
 class MountainBackground(QWidget):
     """Lightweight vector mountain backdrop for the home screen."""
     def __init__(self, parent=None):
@@ -249,7 +280,7 @@ class GearDialog(QDialog):
             if idx >= 0:
                 self.category.setCurrentIndex(idx)
 
-        self.weight = QDoubleSpinBox()
+        self.weight = VerticalArrowDoubleSpinBox()
         self.weight.setRange(0, 50000)
         self.weight.setDecimals(0)
         self.weight.setSuffix(" g")
@@ -258,8 +289,8 @@ class GearDialog(QDialog):
         self.spec = QLineEdit(self.item.get("spec", ""))
         self.spec.setPlaceholderText("브랜드, 소재, 모델명 등 (선택)")
 
-        self.note = QTextEdit(self.item.get("note", ""))
-        self.note.setPlaceholderText("추가 메모 (선택)")
+        self.note = QTextEdit(clean_gear_note(self.item.get("note", "")))
+        self.note.setPlaceholderText("")
         self.note.setFixedHeight(72)
 
         self._add_labeled_field(basic_layout, "장비 이름", self.name)
@@ -279,14 +310,9 @@ class GearDialog(QDialog):
         self.detail_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.detail_toggle.setArrowType(Qt.ArrowType.DownArrow)
         self.detail_toggle.setCheckable(True)
-        detail_values_present = any(
-            self.item.get(key) not in (None, "")
-            for key in ("season", "r_value", "comfort_c", "limit_c", "extreme_c", "capacity_l")
-        )
-        self.detail_toggle.setChecked(detail_values_present)
-        self.detail_toggle.setArrowType(
-            Qt.ArrowType.DownArrow if detail_values_present else Qt.ArrowType.RightArrow
-        )
+        # Show useful category-specific specs (capacity, R-value, bag ratings) by default.
+        self.detail_toggle.setChecked(True)
+        self.detail_toggle.setArrowType(Qt.ArrowType.DownArrow)
         self.detail_body = QFrame()
         self.detail_body.setObjectName("dialogSection")
         self.detail_body_layout = QVBoxLayout(self.detail_body)
@@ -294,7 +320,7 @@ class GearDialog(QDialog):
         self.detail_body_layout.setSpacing(9)
         content_layout.addWidget(self.detail_toggle)
         content_layout.addWidget(self.detail_body)
-        self.detail_body.setVisible(detail_values_present)
+        self.detail_body.setVisible(True)
         self.detail_toggle.toggled.connect(self._toggle_detail)
 
         self.pack_toggle = QToolButton()
@@ -334,7 +360,7 @@ class GearDialog(QDialog):
             ("pack_width_cm", "지름 / 폭"),
             ("pack_height_cm", "높이 / 두께"),
         ):
-            spin = QDoubleSpinBox()
+            spin = VerticalArrowDoubleSpinBox()
             spin.setRange(0, 300)
             spin.setDecimals(1)
             spin.setSuffix(" cm")
@@ -435,7 +461,7 @@ class GearDialog(QDialog):
                         if idx >= 0:
                             widget.setCurrentIndex(idx)
                 else:
-                    widget = QDoubleSpinBox()
+                    widget = VerticalArrowDoubleSpinBox()
                     widget.setRange(-80 if key.endswith("_c") else 0, 100 if key.endswith("_c") else 100)
                     widget.setDecimals(1)
                     widget.setSpecialValueText("미입력")
@@ -646,6 +672,14 @@ class GearManager(QWidget):
                 if isinstance(data, dict) and isinstance(data.get("gear_items", []), list):
                     self.items = [item for item in data.get("gear_items", [])
                                   if isinstance(item, dict)]
+                    notes_cleaned = False
+                    for gear_item in self.items:
+                        cleaned_note = clean_gear_note(gear_item.get("note", ""))
+                        if cleaned_note != gear_item.get("note", ""):
+                            gear_item["note"] = cleaned_note
+                            notes_cleaned = True
+                    if notes_cleaned:
+                        self.save_data()
                     if not self.items and not data.get("gear_items"):
                         self.items = self.default_gear_items()
                         data["gear_items"] = self.items
@@ -658,10 +692,10 @@ class GearManager(QWidget):
     @staticmethod
     def default_gear_items():
         return [
-            {"name":"텐트 (스펙 입력)","category":"텐트","weight_g":0,"spec":"","note":"기본 항목입니다. 실제 제품명·무게·계절을 입력해 주세요.","packed":False,"season":"3계절"},
-            {"name":"침낭 (스펙 입력)","category":"침낭","weight_g":0,"spec":"","note":"기본 항목입니다. 실제 제품명과 Comfort / Limit / Extreme 온도를 입력해 주세요.","packed":False},
-            {"name":"매트 (스펙 입력)","category":"매트","weight_g":0,"spec":"","note":"기본 항목입니다. 실제 제품명과 R-value를 입력해 주세요.","packed":False},
-            {"name":"배낭 (스펙 입력)","category":"배낭","weight_g":0,"spec":"","note":"기본 항목입니다. 실제 제품명과 용량을 입력해 주세요.","packed":False},
+            {"name":"텐트 (스펙 입력)","category":"텐트","weight_g":0,"spec":"","note":"","packed":False,"season":"3계절"},
+            {"name":"침낭 (스펙 입력)","category":"침낭","weight_g":0,"spec":"","note":"","packed":False},
+            {"name":"매트 (스펙 입력)","category":"매트","weight_g":0,"spec":"","note":"","packed":False},
+            {"name":"배낭 (스펙 입력)","category":"배낭","weight_g":0,"spec":"","note":"","packed":False},
         ]
 
     def save_data(self):
@@ -1032,11 +1066,11 @@ class ColdSimulator(QWidget):
         form1 = QFormLayout()
         form1.setHorizontalSpacing(12)
         form1.setVerticalSpacing(10)
-        self.height = QDoubleSpinBox()
+        self.height = VerticalArrowDoubleSpinBox()
         self.height.setRange(100, 230)
         self.height.setValue(168)
         self.height.setSuffix(" cm")
-        self.body_weight = QDoubleSpinBox()
+        self.body_weight = VerticalArrowDoubleSpinBox()
         self.body_weight.setRange(30, 250)
         self.body_weight.setValue(70)
         self.body_weight.setSuffix(" kg")
@@ -1070,15 +1104,15 @@ class ColdSimulator(QWidget):
         rh.setObjectName("panelTitle")
         rl.addWidget(rh)
 
-        self.min_temp = QDoubleSpinBox()
+        self.min_temp = VerticalArrowDoubleSpinBox()
         self.min_temp.setRange(-60, 40)
         self.min_temp.setValue(-10)
         self.min_temp.setSuffix(" °C")
-        self.avg_temp = QDoubleSpinBox()
+        self.avg_temp = VerticalArrowDoubleSpinBox()
         self.avg_temp.setRange(-60, 40)
         self.avg_temp.setValue(-5)
         self.avg_temp.setSuffix(" °C")
-        self.wind = QDoubleSpinBox()
+        self.wind = VerticalArrowDoubleSpinBox()
         self.wind.setRange(0, 150)
         self.wind.setValue(5)
         self.wind.setSuffix(" m/s")
@@ -1090,11 +1124,11 @@ class ColdSimulator(QWidget):
         basic_env.addRow("평균 풍속", self.wind)
         rl.addLayout(basic_env)
 
-        self.gust = QDoubleSpinBox()
+        self.gust = VerticalArrowDoubleSpinBox()
         self.gust.setRange(0, 200)
         self.gust.setValue(10)
         self.gust.setSuffix(" m/s")
-        self.humidity = QDoubleSpinBox()
+        self.humidity = VerticalArrowDoubleSpinBox()
         self.humidity.setRange(0, 100)
         self.humidity.setValue(60)
         self.humidity.setSuffix(" %")
@@ -1458,6 +1492,11 @@ class ColdSimulator(QWidget):
                 "매트 R-value, 신체 조건, 개인 민감도는 최종 등급을 직접 변경하지 않습니다. "
                 "실제 체온이나 저체온 위험을 예측하지 않으며, 방한 의류와 장비를 건조한 상태로 정상 사용한다는 전제의 참고값입니다."
             )
+
+        explanation = normalize_result_text(explanation)
+        details = normalize_result_text(details)
+        personal_text = normalize_result_text(personal_text)
+        warning = normalize_result_text(warning)
 
         dlg = QDialog(self)
         dlg.setWindowTitle("혹한기 분석 결과 · SWP v1 BETA" if selected_model == "swp_v1" else "혹한기 분석 결과 · 기존 모델")
@@ -1930,7 +1969,7 @@ class CondensationChecker(QWidget):
         bottom.addWidget(self.run_btn); outer.addLayout(bottom)
 
     def make_spin(self,lo,hi,val,suffix):
-        w=QDoubleSpinBox(); w.setRange(lo,hi); w.setDecimals(1); w.setValue(val); w.setSuffix(suffix)
+        w=VerticalArrowDoubleSpinBox(); w.setRange(lo,hi); w.setDecimals(1); w.setValue(val); w.setSuffix(suffix)
         return w
 
     @staticmethod
@@ -2127,13 +2166,14 @@ class WeatherCrosscheck(QWidget):
         header_view.setMinimumSectionSize(96)
         header_view.setStretchLastSection(False)
         self.table.setColumnWidth(0, 132)
-        self.table.verticalHeader().setDefaultSectionSize(34)
+        self.table.setColumnWidth(1, 124)
+        self.table.verticalHeader().setDefaultSectionSize(38)
         self.table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
         self.table.setVerticalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
         self.table.setAlternatingRowColors(True)
         self.table.setWordWrap(False)
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideNone)
         self.table.setObjectName("weatherTable")
         self.table.setStyleSheet("QTableWidget#weatherTable { gridline-color: #343b34; } QHeaderView::section { padding: 7px 5px; font-size: 10px; font-weight: 600; } QTableWidget::item { padding: 4px 5px; }")
         outer.addWidget(self.table,1)
@@ -2417,16 +2457,16 @@ class WeatherCrosscheck(QWidget):
         header.setDefaultSectionSize(138 if self.triple_mode else 128)
         header.setStretchLastSection(False)
         self.table.setColumnWidth(0, 132)
-        self.table.setColumnWidth(1, 102)
+        self.table.setColumnWidth(1, 124)
         for col in range(2, len(headers)):
-            self.table.setColumnWidth(col, 142 if self.triple_mode else 132)
+            self.table.setColumnWidth(col, 154 if self.triple_mode else 146)
 
         self.table.verticalHeader().setVisible(False)
         self.table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
         self.table.setVerticalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.table.setWordWrap(self.triple_mode)
-        self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideNone)
         self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(False)
         self.table.setStyleSheet("""
@@ -3726,6 +3766,56 @@ class MainWindow(QMainWindow):
         QTextEdit:focus, QDateEdit:focus {
             border: 1px solid #82966a;
             background: #171e18;
+        }
+        QDoubleSpinBox {
+            background: #d0d8b5;
+            color: #263021;
+            border: 1px solid #9aa77d;
+            border-radius: 8px;
+            padding: 6px 28px 6px 9px;
+            selection-background-color: #596b46;
+            selection-color: #ffffff;
+        }
+        QDoubleSpinBox:focus {
+            background: #e0e7c7;
+            color: #263021;
+            border: 1px solid #788c5d;
+        }
+        QDoubleSpinBox::up-button {
+            subcontrol-origin: border;
+            subcontrol-position: top right;
+            width: 23px;
+            border-left: 1px solid #9aa77d;
+            border-bottom: 1px solid #9aa77d;
+            border-top-right-radius: 7px;
+            background: #b6c493;
+        }
+        QDoubleSpinBox::down-button {
+            subcontrol-origin: border;
+            subcontrol-position: bottom right;
+            width: 23px;
+            border-left: 1px solid #9aa77d;
+            border-bottom-right-radius: 7px;
+            background: #b6c493;
+        }
+        QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {
+            background: #c4d0a1;
+        }
+        QDoubleSpinBox::up-arrow {
+            image: none;
+            width: 0px;
+            height: 0px;
+            border-left: 5px solid transparent;
+            border-right: 5px solid transparent;
+            border-bottom: 6px solid #263021;
+        }
+        QDoubleSpinBox::down-arrow {
+            image: none;
+            width: 0px;
+            height: 0px;
+            border-left: 5px solid transparent;
+            border-right: 5px solid transparent;
+            border-top: 6px solid #263021;
         }
         QComboBox::drop-down, QDateEdit::drop-down {
             border: 0;
