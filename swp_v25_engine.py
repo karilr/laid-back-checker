@@ -17,7 +17,6 @@ from datetime import datetime
 import math
 from typing import Any, Iterable, Optional
 
-import swp_v2_engine
 from tent_metadata import parse_rated_capacity
 
 MODEL_ID = "swp_v25"
@@ -83,6 +82,158 @@ def _finite(name: str, value: Any, *, required: bool = False) -> Optional[float]
     if not math.isfinite(number):
         raise ValueError(f"{name} 값은 유한한 숫자여야 합니다.")
     return number
+
+
+PAD_WINTER_BASELINE_US = 4.0
+PAD_EXTREME_COLD_RECOMMENDED_US = 5.5
+_LEVEL_LABELS = {
+    1: "여유 있음",
+    2: "적합",
+    3: "주의 필요",
+    4: "위험",
+    5: "부적합",
+}
+_LEVEL_DESCRIPTIONS = {
+    1: "입력된 조건에서 주요 제한 요소가 확인되지 않았습니다. 안전을 보장하는 뜻은 아닙니다.",
+    2: "기본 조건은 충족하지만 추가로 확인할 사항이 있습니다.",
+    3: "침낭 또는 매트의 여유가 부족하거나 환경 주의사항이 있습니다.",
+    4: "침낭 Limit 경계 아래의 조건입니다. 장비 또는 야영 계획을 변경하는 편이 좋습니다.",
+    5: "침낭 Extreme 경계 이하의 조건입니다. 현재 계획으로 진행하지 마세요.",
+}
+
+
+@dataclass(frozen=True)
+class _BoundaryGate:
+    overall_level: int
+    verdict: str
+    summary: str
+    bag_status: str
+    pad_r_value: Optional[float]
+    pad_status: str
+    warnings: tuple[str, ...]
+
+
+def _classify_pad_r_value(value: Optional[float]) -> tuple[str, bool]:
+    """Classify an ASTM/US pad R-value; never convert it to temperature."""
+    if value is None:
+        return "미평가", False
+    number = _finite("매트 R-value", value, required=True)
+    if number < 0:
+        raise ValueError("매트 R-value는 음수일 수 없습니다.")
+    if number < PAD_WINTER_BASELINE_US:
+        return "동계 기본선 미달", True
+    if number < PAD_EXTREME_COLD_RECOMMENDED_US:
+        return "동계 기본선", False
+    return "혹한기 여유 범주", False
+
+
+def _evaluate_boundary_gate(
+    *, ambient_min_c: float, comfort_c: float,
+    limit_c: Optional[float] = None, extreme_c: Optional[float] = None,
+    pad_r_value: Optional[float] = None, wind_m_s: Optional[float] = None,
+    gust_m_s: Optional[float] = None, humidity_pct: Optional[float] = None,
+    precipitation: str = "없음", ground: str = "건조", shelter: str = "일반",
+    ventilation: str = "보통", sensitivity_index: Optional[int] = None,
+    user_height_cm: Optional[float] = None, user_weight_kg: Optional[float] = None,
+    bag_user_height_max_cm: Optional[float] = None,
+) -> _BoundaryGate:
+    """SWP v2.5's single active five-level equipment boundary assessment."""
+    minimum = _finite("예상 최저기온", ambient_min_c, required=True)
+    comfort = _finite("침낭 Comfort", comfort_c, required=True)
+    limit = _finite("침낭 Limit", limit_c)
+    extreme = _finite("침낭 Extreme", extreme_c)
+    pad = _finite("매트 R-value", pad_r_value)
+    wind = _finite("평균 풍속", wind_m_s)
+    gust = _finite("돌풍", gust_m_s)
+    humidity = _finite("상대습도", humidity_pct)
+    height = _finite("사용자 신장", user_height_cm)
+    weight = _finite("사용자 체중", user_weight_kg)
+    height_max = _finite("침낭 권장 최대 신장", bag_user_height_max_cm)
+
+    if limit is not None and comfort < limit:
+        raise ValueError("침낭 온도 등급 순서는 Comfort ≥ Limit ≥ Extreme이어야 합니다.")
+    if extreme is not None:
+        if limit is not None and limit < extreme:
+            raise ValueError("침낭 온도 등급 순서는 Comfort ≥ Limit ≥ Extreme이어야 합니다.")
+        if limit is None and comfort < extreme:
+            raise ValueError("침낭 온도 등급 순서를 확인해 주세요.")
+    if pad is not None and pad < 0:
+        raise ValueError("매트 R-value는 음수일 수 없습니다.")
+    if (wind is not None and wind < 0) or (gust is not None and gust < 0):
+        raise ValueError("풍속은 음수일 수 없습니다.")
+    if humidity is not None and not 0 <= humidity <= 100:
+        raise ValueError("상대습도는 0~100 범위여야 합니다.")
+    if height is not None and not 100 <= height <= 230:
+        raise ValueError("사용자 신장은 100~230cm 범위여야 합니다.")
+    if weight is not None and not 30 <= weight <= 250:
+        raise ValueError("사용자 체중은 30~250kg 범위여야 합니다.")
+    if height_max is not None and height_max <= 0:
+        raise ValueError("침낭 권장 최대 신장은 양수여야 합니다.")
+
+    pad_status, pad_limited = _classify_pad_r_value(pad)
+    if extreme is not None and minimum <= extreme:
+        bag_status, level = "극한 위험 경계 이하", 5
+    elif limit is not None and minimum <= limit:
+        bag_status, level = "Limit 경계 이하", 4
+    elif minimum < comfort:
+        bag_status, level = "Comfort 기준 미달", 3
+    elif minimum == comfort:
+        bag_status, level = "Comfort 경계", 2
+    else:
+        bag_status, level = "Comfort 범위", 2
+
+    warnings: list[str] = []
+    if pad is None:
+        warnings.append("매트 R-value가 없어 지면 단열 상태를 확인하지 못했습니다.")
+        level = max(level, 3)
+    elif pad_limited:
+        warnings.append(
+            f"매트 R{pad:g}은 SWP v2.5 동계 기본선 R{PAD_WINTER_BASELINE_US:.1f} 미만입니다. 추가 단열을 검토하세요."
+        )
+        level = max(level, 3)
+    if limit is None:
+        warnings.append("침낭 Limit 정보가 없어 낮은 온도 구간을 완전히 평가할 수 없습니다.")
+    if extreme is None:
+        warnings.append("침낭 Extreme 정보가 없어 극한 경계 판정이 제한됩니다.")
+    if height is not None and height_max is not None and height > height_max:
+        warnings.append(
+            f"사용자 신장 {height:g}cm가 침낭의 권장 최대 신장 {height_max:g}cm를 초과합니다. 핏과 압박 여부를 확인하세요."
+        )
+        level = max(level, 3)
+    if shelter == "바람 노출":
+        warnings.append("바람에 직접 노출되는 설영 환경입니다. 실제 외풍과 쉘터 고정 상태를 확인하세요.")
+    if precipitation not in (None, "", "없음"):
+        warnings.append(f"{precipitation} 예보가 있습니다. 침낭·의류의 습윤을 방지하세요.")
+    if ground in ("습윤", "적설", "결빙"):
+        warnings.append(f"지면 상태가 '{ground}'입니다. 바닥 습기와 매트 설치 상태를 확인하세요.")
+    if ventilation == "환기 불량":
+        warnings.append("환기가 부족한 환경입니다. 쉘터 내부 공기 흐름과 환기구 상태를 확인하세요.")
+    if sensitivity_index is not None:
+        try:
+            sensitivity = int(sensitivity_index)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("추위 민감도 입력값이 올바르지 않습니다.")
+        if not 0 <= sensitivity <= 4:
+            raise ValueError("추위 민감도는 0~4 범위여야 합니다.")
+        if sensitivity >= 3:
+            warnings.append("추위 민감도가 높은 편으로 입력되었습니다. 개인 경험에 맞춰 보수적으로 준비하세요.")
+    if warnings and level == 1:
+        level = 2
+    if (
+        minimum > comfort and limit is not None and extreme is not None and pad is not None
+        and pad >= PAD_EXTREME_COLD_RECOMMENDED_US and not warnings
+    ):
+        level = 1
+
+    return _BoundaryGate(
+        overall_level=level,
+        verdict=_LEVEL_LABELS[level],
+        summary=_LEVEL_DESCRIPTIONS[level],
+        bag_status=bag_status,
+        pad_r_value=pad,
+        pad_status=pad_status,
+        warnings=tuple(warnings),
+    )
 
 
 def body_surface_area_m2(height_cm: float, weight_kg: float) -> float:
@@ -260,7 +411,7 @@ def evaluate_swp_v25(
         elif profile.precipitation_detected and precipitation == "없음":
             precipitation = "강수 가능"
 
-    base = swp_v2_engine.evaluate_swp_v2(
+    base = _evaluate_boundary_gate(
         ambient_min_c=minimum, comfort_c=comfort, limit_c=limit_c,
         extreme_c=extreme_c, pad_r_value=pad_r_value,
         wind_m_s=wind, gust_m_s=gust, humidity_pct=humidity,
@@ -334,8 +485,8 @@ def evaluate_swp_v25(
             "이 값은 공기 상태의 계산값이며 결로 발생 여부·위험도를 예측하지 않습니다."
         )
 
-    # The v2 grade remains the known-boundary gate. v2.5 adds exposure and
-    # context diagnostics but does not invent unvalidated weights or temperatures.
+    # The five-level boundary gate is implemented inside SWP v2.5. Exposure
+    # and context diagnostics are kept separate from the suitability grade.
     diagnostics.append(
         "종합 5단계 판정은 침낭 제조사 온도 경계와 매트 R-value의 보수적 분류를 유지합니다. "
         "바람·습윤·체형·의류는 독립 진단/경고로 제공하며 임의의 °C 페널티로 합산하지 않습니다. "

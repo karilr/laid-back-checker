@@ -33,8 +33,12 @@ class NavigationModuleTests(unittest.TestCase):
 
     def test_weather_module_can_export_swp25_night_profile(self):
         source = MAIN.read_text(encoding="utf-8")
-        self.assertIn('payload["swp25_night_profile"]', source)
+        bridge = (ROOT / "swp_weather_bridge.py").read_text(encoding="utf-8")
+        self.assertIn("import swp_weather_bridge", source)
+        self.assertIn("swp_weather_bridge.save_hourly_profile", source)
+        self.assertIn("swp_weather_bridge.load_hourly_profile", source)
         self.assertIn('self.send_to_simulator_btn.clicked.connect(self.send_to_simulator)', source)
+        self.assertIn('PROFILE_KEY = "swp25_night_profile"', bridge)
 
 
 if __name__ == "__main__":
