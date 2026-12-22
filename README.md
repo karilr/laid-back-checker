@@ -23,9 +23,9 @@ Windows desktop toolkit for camping and backpacking.
 
 ## Cold Simulator model selection
 - **Legacy model (default):** preserves the existing Comfort / Limit / Extreme sleeping-bag temperature comparison. Mat R-value and body/environment details are shown as reference information or cautions; they do not change the legacy verdict.
-- **SWP v1 · BETA:** the *Severe Cold Weather Prediction Model*. It starts with the same sleeping-bag temperature band, then checks the sleeping pad as a separate limiting condition. As a provisional beta rule, a manufacturer-facing US/ASTM-style pad R-value below 4.0 downgrades the result by one level. R-value is never converted directly into °C. Wind, wetness, precipitation, ventilation, and personal sensitivity are shown as cautions rather than unverified numeric penalties. Height, weight, and average temperature are not numerically adjusted in SWP v1 yet.
+- **SWP v1 · BETA:** the *Severe Cold Weather Prediction Model*. It starts with the same sleeping-bag temperature band, then evaluates pad insulation as a separate limiting factor. On the common manufacturer-facing US/ASTM-style R-value scale: below R4.0 is **below the winter baseline** and triggers one conservative grade downgrade; R4.0–5.4 **meets the winter baseline**; R5.5 or above **meets the severe-cold recommended line**. The higher band does not automatically promote the overall verdict. R-value is never converted directly into °C. Wind, wetness, precipitation, ventilation, and personal sensitivity are shown as cautions rather than unverified numeric penalties. Height, weight, and average temperature are not numerically adjusted in SWP v1 yet.
 - SWP v1 records are tagged separately and are not mixed into legacy personal calibration. The SWP-specific calibration is not active yet.
-- SWP v1 is an experimental reference model, not a validated safety or medical predictor. The R-value threshold is provisional and must be evaluated against real camping records before being treated as a reliable general rule.
+- SWP v1 is an experimental reference model, not a validated safety or medical predictor. Its R-value bands are equipment-assessment reference lines, not universal guarantees of safe use.
 
 
 ## Local data and privacy
@@ -82,4 +82,11 @@ The cold and condensation modules use simplified reference heuristics, not valid
 
 ## SWP v1 beta module
 
-`swp_v1_engine.py` contains the **Severe Cold Weather Prediction Model (SWP v1)**. The Cold Simulator keeps the legacy evaluator selected by default; users can switch to `SWP v1 · BETA` for a provisional comparison. SWP v1 begins with the sleeping-bag temperature band, checks the pad R-value separately, and presents environmental factors as cautions rather than inventing unsupported temperature penalties. A product-label US/ASTM-style pad R-value below 4.0 triggers one provisional grade downgrade. This is an experimental heuristic, not a validated universal winter threshold. SWP v1 records are kept separate from legacy personal calibration.
+`swp_v1_engine.py` contains the **Severe Cold Weather Prediction Model (SWP v1)**. The Cold Simulator keeps the legacy evaluator selected by default; users can switch to `SWP v1 · BETA` for a comparison. SWP v1 begins with the sleeping-bag temperature band and evaluates pad R-value separately using three model reference lines on the manufacturer-facing US/ASTM-style scale: below R 4.0 (below winter baseline), R 4.0–5.4 (winter baseline), and R 5.5 or above (severe-cold recommended line). Below R 4.0 triggers one conservative grade downgrade; R 5.5 or above does not automatically promote the overall result. R-value is not converted into °C. Environmental factors remain separate cautions until defensible conversion data is available. These are SWP v1 equipment-assessment reference lines, not universal safety guarantees. SWP v1 records remain separate from legacy personal calibration.
+
+
+## SWP v1 baseline tests
+Run the lightweight baseline regression tests from the project root with:
+```bash
+python -m unittest discover -s tests
+```

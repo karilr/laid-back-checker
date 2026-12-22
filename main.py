@@ -441,7 +441,8 @@ class GearDialog(QDialog):
                     widget.setSpecialValueText("미입력")
                     if key == "r_value":
                         widget.setToolTip(
-                            "SWP v1 베타는 제조사 제품 표기의 US/ASTM식 R-value 숫자를 전제로 합니다. "
+                            "제조사 제품의 US/ASTM식 R-value 숫자를 입력하세요. "
+                            "SWP v1 기준선: R4.0 미만=동계 기준선 미달, R4.0~5.4=동계 기본선, R5.5 이상=혹한기 권장선. "
                             "RSI(m²·K/W) 값은 그대로 입력하지 마세요."
                         )
                     if self.field_values.get(key) is not None:
@@ -1219,8 +1220,9 @@ class ColdSimulator(QWidget):
         swp_head.addStretch(1)
         swp_body = QLabel(
             "침낭 온도 등급으로 1차 판정한 뒤, 매트 R-value를 별도의 제한 조건으로 확인합니다. "
-            "제조사 제품 표기(일반적인 US/ASTM식) R-value가 임시 참고선(4.0)보다 낮으면 한 단계 보수적으로 조정합니다. "
-            "R-value를 ℃로 환산하지 않습니다. RSI(m²·K/W)만 표기된 값은 제조사 US식 R-value와 다르므로 그대로 입력하지 마세요. "
+            "제조사 제품 표기의 US/ASTM식 R-value를 기준으로 평가합니다. R4.0 미만은 동계 기준선 미달로 한 단계 보수적으로 조정하고, "
+            "R4.0~5.4는 동계 기본선, R5.5 이상은 혹한기 권장선으로 표시합니다. "
+            "R-value를 ℃로 환산하지 않습니다. RSI(m²·K/W)만 표기된 값은 그대로 입력하지 마세요. "
             "키·몸무게·평균기온은 현재 SWP v1 판정 점수에 수치로 반영하지 않습니다. "
             "개인 추위 민감도는 높은 경우 경고로만 표시합니다. 바람·강수·습윤·환기 역시 "
             "현재 검증된 환산계수가 없어 경고로 표시합니다. "
@@ -1235,7 +1237,8 @@ class ColdSimulator(QWidget):
 
         caution = QLabel(
             "두 모델 모두 실제 체온·저체온증 발생 여부를 예측하거나 야영 안전을 보장하지 않습니다. "
-            "SWP v1의 R-value 참고선과 판정 조정은 베타 단계의 임시 규칙이며, 실제 사용자 데이터로 검증·개선해야 합니다."
+            "R4.0과 R5.5는 SWP v1의 매트 장비 평가 기준선이며, 야영 안전을 보장하는 절대 기준은 아닙니다. "
+            "SWP v1은 베타 모델로 실제 사용자 경험에 따라 개선됩니다."
         )
         caution.setObjectName("guideText")
         caution.setWordWrap(True)
@@ -1443,9 +1446,10 @@ class ColdSimulator(QWidget):
 
         if selected_model == "swp_v1" and swp_assessment is not None:
             warning = (
-                "SWP v1은 베타 단계의 참고용 규칙 모델입니다. 제품 표기 R-value가 4.0 미만이면 "
-                "임시 참고선에 따라 한 단계 보수적으로 조정하며, R-value를 ℃로 환산하지 않습니다. "
-                "해당 참고선은 보편적인 안전 기준으로 검증되지 않았습니다. 바람·강수·습기·환기·개인 민감도는 "
+                "SWP v1은 베타 단계의 참고용 규칙 모델입니다. 제품 표기 R-value가 4.0 미만이면 동계 기준선 미달로 "
+                "한 단계 보수적으로 조정합니다. R4.0~5.4는 동계 기본선, R5.5 이상은 혹한기 권장선입니다. "
+                "이 기준선은 장비 평가 기준이며 야영 안전을 보장하지 않습니다. R-value를 ℃로 환산하지 않습니다. "
+                "바람·강수·습기·환기·개인 민감도는 "
                 "현재 수치화하지 않고 경고로 표시합니다. 실제 체온이나 저체온 위험을 예측하지 않습니다."
             )
         else:
@@ -1511,8 +1515,10 @@ class ColdSimulator(QWidget):
         model_heading.setObjectName("sectionTitle")
         model_explanation = QLabel(
             (
-                "침낭 등급으로 기본 판정을 한 뒤 매트 R-value를 독립 제한조건으로 확인합니다. "
-                "R-value가 임시 참고선보다 낮으면 한 단계 보수적으로 조정합니다. 키·체중은 아직 수치 보정에 사용하지 않고, 환경·민감도는 경고로 표시합니다."
+                "침낭 등급으로 기본 판정을 한 뒤 매트 R-value를 독립 기준선으로 평가합니다. "
+                "R4.0 미만은 동계 기준선 미달로 한 단계 보수적으로 조정하고, R4.0~5.4는 동계 기본선, "
+                "R5.5 이상은 혹한기 권장선으로 표시합니다. 기준선 충족만으로 전체 수면 시스템의 적합성을 보장하지 않습니다. "
+                "키·체중은 아직 수치 보정에 사용하지 않고, 환경·민감도는 경고로 표시합니다."
             )
             if selected_model == "swp_v1"
             else (
