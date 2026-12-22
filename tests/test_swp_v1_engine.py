@@ -49,6 +49,27 @@ class SWPV1PadBaselineTests(unittest.TestCase):
                 self.assertEqual(result.verdict, "적합")
                 self.assertFalse(result.pad_downgraded)
 
+
+    def test_nan_r_value_is_rejected(self):
+        with self.assertRaises(ValueError):
+            classify_pad_r_value(float("nan"))
+
+    def test_infinite_r_value_is_rejected(self):
+        with self.assertRaises(ValueError):
+            classify_pad_r_value(float("inf"))
+
+    def test_invalid_bag_temperature_order_is_rejected(self):
+        with self.assertRaises(ValueError):
+            evaluate_swp_v1(
+                ambient_min_c=-10, comfort_c=-5, limit_c=-2, extreme_c=-20, pad_r_value=5.0
+            )
+
+    def test_non_finite_forecast_temperature_is_rejected(self):
+        with self.assertRaises(ValueError):
+            evaluate_swp_v1(
+                ambient_min_c=float("nan"), comfort_c=-5, limit_c=-10, extreme_c=-20
+            )
+
     def test_missing_r_value_is_not_downgraded(self):
         result = evaluate_swp_v1(
             ambient_min_c=-5,

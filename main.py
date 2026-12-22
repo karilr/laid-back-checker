@@ -1,4 +1,4 @@
-"""Laid-back Checker v0.1.2 — lightweight, offline-first camping toolkit."""
+"""Laid-back Checker v0.1.3 — lightweight, offline-first camping toolkit."""
 import sys
 import json
 import re
@@ -18,11 +18,12 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import QUrl, QDate, QRectF
 
-# SWP v1 (Severe Cold Weather Prediction Model) is selectable as a beta evaluator; legacy remains default.
+# SWP v1 is the default evaluator; CE v1 remains available for historical comparison.
 import swp_v1_engine  # noqa: F401
+import swp_personal_calibration
 
 APP_NAME = "Laid-back Checker"
-VERSION = "v0.1.2"
+VERSION = "v0.1.3"
 
 def resource_path(relative_path):
     """Return an asset path that works both from source and PyInstaller one-file builds."""
@@ -470,7 +471,10 @@ class GearDialog(QDialog):
                             widget.setCurrentIndex(idx)
                 else:
                     widget = VerticalArrowDoubleSpinBox()
-                    widget.setRange(-80 if key.endswith("_c") else 0, 100 if key.endswith("_c") else 100)
+                    # Reserve the minimum value as an explicit "not entered" sentinel.
+                    # R=0 remains a valid numeric entry above the -0.1 sentinel.
+                    minimum = -80.0 if key.endswith("_c") else (-0.1 if key == "r_value" else 0.0)
+                    widget.setRange(minimum, 100.0)
                     widget.setDecimals(1)
                     widget.setSpecialValueText("미입력")
                     if key == "r_value":
@@ -479,8 +483,11 @@ class GearDialog(QDialog):
                             "SWP v1 기준선: R4.0 미만=동계 기준선 미달, R4.0~5.4=동계 기본선, R5.5 이상=혹한기 권장선. "
                             "RSI(m²·K/W) 값은 그대로 입력하지 마세요."
                         )
-                    if self.field_values.get(key) is not None:
-                        widget.setValue(float(self.field_values[key]))
+                    saved_value = self.field_values.get(key)
+                    if saved_value is not None:
+                        widget.setValue(float(saved_value))
+                    else:
+                        widget.setValue(minimum)
                 self.detail_fields[key] = widget
                 self._add_grid_field(grid, index // 2, index % 2, label_text, widget)
             self.detail_body_layout.addLayout(grid)
@@ -546,7 +553,16 @@ class GearDialog(QDialog):
             "note": self.note.toPlainText().strip(),
         }
         for key, widget in self.detail_fields.items():
-            data[key] = widget.currentText() if isinstance(widget, QComboBox) else widget.value()
+            if isinstance(widget, QComboBox):
+                data[key] = widget.currentText()
+            else:
+                value = widget.value()
+                # Do not serialize the display-only minimum sentinel as a real
+                # temperature (e.g. -80 C) or pad R-value.
+                if widget.specialValueText() and abs(value - widget.minimum()) < 1e-9:
+                    data[key] = None
+                else:
+                    data[key] = value
         data["pack_shape"] = self.pack_shape.currentText()
         for key, (_, widget) in self.pack_widgets.items():
             data[key] = widget.value()
@@ -1005,8 +1021,9 @@ class ColdSimulator(QWidget):
         super().__init__(parent)
         self.save_path = Path(save_path)
         self.records = []
-        self.current_model = "legacy"  # Legacy model remains the default.
+        self.current_model = "swp_v1"  # SWP v1 is now the default evaluator.
         self.load_records()
+        self.migration_summary = self.migrate_legacy_records_to_swp()
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(26, 26, 28, 24)
@@ -1021,7 +1038,7 @@ class ColdSimulator(QWidget):
         outer.addWidget(title)
         outer.addWidget(desc)
 
-        # Model selector: legacy stays the default; SWP v1 is explicitly marked beta.
+        # SWP v1 is the default; CE v1 remains selectable for historical comparison.
         model_bar = QFrame()
         model_bar.setObjectName("modelPicker")
         model_row = QHBoxLayout(model_bar)
@@ -1030,7 +1047,7 @@ class ColdSimulator(QWidget):
         model_label = QLabel("예측 모델")
         model_label.setObjectName("mutedLabel")
         model_row.addWidget(model_label)
-        self.legacy_model_btn = QPushButton("기존 모델")
+        self.legacy_model_btn = QPushButton("CE v1 (이전 모델)")
         self.legacy_model_btn.setCheckable(True)
         self.legacy_model_btn.setMinimumHeight(32)
         self.legacy_model_btn.clicked.connect(lambda: self.set_model_mode("legacy"))
@@ -1038,12 +1055,8 @@ class ColdSimulator(QWidget):
         self.swp_model_btn.setCheckable(True)
         self.swp_model_btn.setMinimumHeight(32)
         self.swp_model_btn.clicked.connect(lambda: self.set_model_mode("swp_v1"))
-        beta_badge = QLabel("BETA")
-        beta_badge.setObjectName("betaBadge")
-        beta_badge.setToolTip("실험 단계 모델입니다. 결과는 참고용이며 검증된 안전 판정이 아닙니다.")
         model_row.addWidget(self.legacy_model_btn)
         model_row.addWidget(self.swp_model_btn)
-        model_row.addWidget(beta_badge)
         model_row.addStretch(1)
         self.model_info_btn = QPushButton("모델 안내")
         self.model_info_btn.setMinimumHeight(30)
@@ -1053,10 +1066,15 @@ class ColdSimulator(QWidget):
             QFrame#modelPicker { background: #1d241e; border: 1px solid #343f35; border-radius: 10px; }
             QPushButton { padding: 5px 14px; border-radius: 7px; }
             QPushButton:checked { background: #71805e; color: #f3f2e9; border: 1px solid #8e9c77; }
-            QLabel#betaBadge { color: #d8c58b; background: #3b3522; border: 1px solid #665a35; border-radius: 5px; padding: 3px 6px; font-size: 9px; font-weight: 700; letter-spacing: 1px; }
         """)
         outer.addWidget(model_bar)
-        self.set_model_mode("legacy")
+        self.migration_notice_label = QLabel()
+        self.migration_notice_label.setObjectName("moduleDesc")
+        self.migration_notice_label.setWordWrap(True)
+        self.migration_notice_label.hide()
+        outer.addWidget(self.migration_notice_label)
+        self.update_migration_notice(self.migration_summary)
+        self.set_model_mode("swp_v1")
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
@@ -1199,14 +1217,15 @@ class ColdSimulator(QWidget):
         self.analyze.clicked.connect(self.analyze_conditions)
         bottom.addWidget(self.analyze)
         outer.addLayout(bottom)
+        self.set_model_mode(self.current_model)
 
     def set_model_mode(self, model_id):
-        """Switch the evaluator used by the next analysis; legacy is the default."""
+        """Select SWP v1 or the retained CE v1 evaluator."""
         self.current_model = "swp_v1" if model_id == "swp_v1" else "legacy"
         self.legacy_model_btn.setChecked(self.current_model == "legacy")
         self.swp_model_btn.setChecked(self.current_model == "swp_v1")
         if hasattr(self, "analyze"):
-            self.analyze.setText("분석하기 · SWP v1 BETA" if self.current_model == "swp_v1" else "분석하기")
+            self.analyze.setText("분석하기 · SWP v1" if self.current_model == "swp_v1" else "분석하기 · CE v1")
 
     def show_model_guide(self):
         dlg = QDialog(self)
@@ -1217,70 +1236,58 @@ class ColdSimulator(QWidget):
             QFrame#guideCard { background: #222a23; border: 1px solid #39443a; border-radius: 10px; }
             QLabel#guideTitle { color: #f1f1e8; font-size: 15px; font-weight: 700; }
             QLabel#guideText { color: #cbd1c4; font-size: 12px; }
-            QLabel#guideBeta { color: #d8c58b; font-size: 10px; font-weight: 700; }
             QPushButton { min-height: 34px; padding: 4px 14px; }
         """)
         root = QVBoxLayout(dlg)
         root.setContentsMargins(18, 18, 18, 16)
         root.setSpacing(10)
         intro = QLabel(
-            "같은 장비와 환경 정보를 서로 다른 방식으로 평가합니다. "
-            "기본값은 기존 모델이며, SWP v1은 비교·시험을 위한 베타 모델입니다."
+            "SWP v1은 기본 평가 모델이며, CE v1은 과거 판정 결과를 확인하기 위한 이전 모델입니다. "
+            "두 모델의 판정과 개인 보정 데이터는 서로 분리됩니다."
         )
         intro.setWordWrap(True)
         intro.setObjectName("guideText")
         root.addWidget(intro)
 
-        legacy_card = QFrame()
-        legacy_card.setObjectName("guideCard")
-        legacy_layout = QVBoxLayout(legacy_card)
-        legacy_layout.setContentsMargins(14, 12, 14, 12)
-        legacy_title = QLabel("기존 모델 · 기본")
-        legacy_title.setObjectName("guideTitle")
-        legacy_body = QLabel(
-            "침낭의 Comfort·Limit·Extreme 등급과 예상 최저기온을 비교해 기본 판정을 냅니다. "
-            "매트 R-value, 신체 조건, 바람과 습기 등은 참고 정보나 주의 문구로 보여주며, "
-            "현재 최종 등급을 직접 바꾸지는 않습니다. 기존 개인 기록 기반 보정도 이 모델에 연결됩니다."
-        )
-        legacy_body.setObjectName("guideText")
-        legacy_body.setWordWrap(True)
-        legacy_layout.addWidget(legacy_title)
-        legacy_layout.addWidget(legacy_body)
-        root.addWidget(legacy_card)
-
         swp_card = QFrame()
         swp_card.setObjectName("guideCard")
         swp_layout = QVBoxLayout(swp_card)
         swp_layout.setContentsMargins(14, 12, 14, 12)
-        swp_head = QHBoxLayout()
-        swp_title = QLabel("SWP v1 · Severe Cold Weather Prediction Model")
+        swp_title = QLabel("SWP v1 · Severe Cold Weather Prediction Model · 기본 모델")
         swp_title.setObjectName("guideTitle")
-        swp_beta = QLabel("BETA")
-        swp_beta.setObjectName("guideBeta")
-        swp_head.addWidget(swp_title)
-        swp_head.addWidget(swp_beta)
-        swp_head.addStretch(1)
         swp_body = QLabel(
-            "침낭 온도 등급으로 1차 판정한 뒤, 매트 R-value를 별도의 제한 조건으로 확인합니다. "
-            "제조사 제품 표기의 US/ASTM식 R-value를 기준으로 평가합니다. R4.0 미만은 동계 기준선 미달로 한 단계 보수적으로 조정하고, "
-            "R4.0~5.4는 동계 기본선, R5.5 이상은 혹한기 권장선으로 표시합니다. "
-            "R-value를 ℃로 환산하지 않습니다. RSI(m²·K/W)만 표기된 값은 그대로 입력하지 마세요. "
-            "키·몸무게·평균기온은 현재 SWP v1 판정 점수에 수치로 반영하지 않습니다. "
-            "개인 추위 민감도는 높은 경우 경고로만 표시합니다. 바람·강수·습윤·환기 역시 "
-            "현재 검증된 환산계수가 없어 경고로 표시합니다. "
-            "SWP v1 전용 개인 보정은 아직 적용하지 않으며, "
-            "기존 모델의 학습 기록과 섞지 않습니다."
+            "침낭 온도 등급과 매트 R-value를 별도로 평가하고, 환경 위험은 경고로 표시합니다. "
+            "매트 제품 표기의 US R-value 기준으로 R4.0 미만은 동계 기본선 미달, R4.0~5.4는 동계 기본선, "
+            "R5.5 이상은 혹한기 권장 범주로 표시합니다. 이 구간은 장비 참고 기준이며 안전 보증이 아닙니다. "
+            "R-value를 ℃로 환산하지 않습니다. 실제 체감 기록이 최소 20개 이상이고 입력 조건과 실제 체감 점수에 충분한 변화가 있을 때 "
+            "SWP 전용 Ridge 보정 추정치를 별도 표시합니다. 학습 기록 범위 밖 조건에는 추정치를 표시하지 않으며, "
+            "기본 장비 판정을 덮어쓰지 않습니다."
         )
         swp_body.setObjectName("guideText")
         swp_body.setWordWrap(True)
-        swp_layout.addLayout(swp_head)
+        swp_layout.addWidget(swp_title)
         swp_layout.addWidget(swp_body)
         root.addWidget(swp_card)
 
+        ce_card = QFrame()
+        ce_card.setObjectName("guideCard")
+        ce_layout = QVBoxLayout(ce_card)
+        ce_layout.setContentsMargins(14, 12, 14, 12)
+        ce_title = QLabel("CE v1 · Cold Engine · 이전 모델")
+        ce_title.setObjectName("guideTitle")
+        ce_body = QLabel(
+            "침낭 Comfort·Limit·Extreme과 예상 최저기온을 비교하는 기존 판정 방식입니다. "
+            "과거 결과와 개인 보정 기록을 보존하며, 필요한 경우 비교용으로 선택할 수 있습니다."
+        )
+        ce_body.setObjectName("guideText")
+        ce_body.setWordWrap(True)
+        ce_layout.addWidget(ce_title)
+        ce_layout.addWidget(ce_body)
+        root.addWidget(ce_card)
+
         caution = QLabel(
             "두 모델 모두 실제 체온·저체온증 발생 여부를 예측하거나 야영 안전을 보장하지 않습니다. "
-            "R4.0과 R5.5는 SWP v1의 매트 장비 평가 기준선이며, 야영 안전을 보장하는 절대 기준은 아닙니다. "
-            "SWP v1은 베타 모델로 실제 사용자 경험에 따라 개선됩니다."
+            "SWP 개인 보정은 실제 체감 추위(0~4)를 추정하는 통계적 참고치이며 기본 판정을 변경하지 않습니다."
         )
         caution.setObjectName("guideText")
         caution.setWordWrap(True)
@@ -1295,8 +1302,26 @@ class ColdSimulator(QWidget):
         root.addLayout(row)
         dlg.exec()
 
+    def update_migration_notice(self, summary):
+        if not hasattr(self, "migration_notice_label") or not isinstance(summary, dict):
+            return
+        created = int(summary.get("created", 0) or 0)
+        if created <= 0:
+            return
+        self.migration_notice_label.setText(
+            f"CE v1 과거 기록 {created}개를 SWP v1 방식으로 별도 재평가했습니다. "
+            f"원본은 보존되며, {int(summary.get('eligible', 0) or 0)}개가 개인 보정 후보입니다."
+        )
+        self.migration_notice_label.show()
+
     def showEvent(self, event):
         super().showEvent(event)
+        # Re-scan idempotently so CE records created later in this session are
+        # also copied when the user returns to the Cold Simulator.
+        latest_migration = self.migrate_legacy_records_to_swp()
+        if latest_migration.get("created", 0):
+            self.migration_summary = latest_migration
+            self.update_migration_notice(latest_migration)
         self.refresh_gear_choices()
 
     def refresh_gear_choices(self):
@@ -1408,21 +1433,25 @@ class ColdSimulator(QWidget):
 
         swp_assessment = None
         if selected_model == "swp_v1":
-            swp_assessment = swp_v1_engine.evaluate_swp_v1(
-                ambient_min_c=t,
-                comfort_c=comfort,
-                limit_c=limit,
-                extreme_c=extreme,
-                pad_r_value=r_mat,
-                wind_m_s=self.wind.value(),
-                gust_m_s=self.gust.value(),
-                humidity_pct=self.humidity.value(),
-                precipitation=self.precip.currentText(),
-                ground=self.ground.currentText(),
-                shelter=self.shelter.currentText(),
-                ventilation=self.vent.currentText(),
-                sensitivity_index=self.sensitivity.currentIndex(),
-            )
+            try:
+                swp_assessment = swp_v1_engine.evaluate_swp_v1(
+                    ambient_min_c=t,
+                    comfort_c=comfort,
+                    limit_c=limit,
+                    extreme_c=extreme,
+                    pad_r_value=r_mat,
+                    wind_m_s=self.wind.value(),
+                    gust_m_s=self.gust.value(),
+                    humidity_pct=self.humidity.value(),
+                    precipitation=self.precip.currentText(),
+                    ground=self.ground.currentText(),
+                    shelter=self.shelter.currentText(),
+                    ventilation=self.vent.currentText(),
+                    sensitivity_index=self.sensitivity.currentIndex(),
+                )
+            except (TypeError, ValueError, OverflowError) as exc:
+                QMessageBox.warning(self, "입력값 확인", f"SWP v1 분석을 진행할 수 없습니다. 침낭 온도 등급과 매트 R-value를 확인해 주세요.\n{exc}")
+                return
             verdict = swp_assessment.verdict
             explanation = swp_assessment.summary + "\\n\\n" + explanation
             cautions = list(swp_assessment.warnings)
@@ -1449,23 +1478,35 @@ class ColdSimulator(QWidget):
                 f"{pad_detail}\\n"
                 f"{downgrade_detail}\\n"
                 "바람·강수·습기·환기·개인 민감도는 현재 수치 페널티로 환산하지 않고 경고로 표시합니다.\\n"
-                + swp_assessment.beta_note
+                + swp_assessment.model_note
             )
         else:
             details = (
-                "기존 모델의 최종 판정은 예상 최저기온과 침낭 Comfort·Limit·Extreme 등급을 비교해 결정합니다.\\n"
+                "CE v1의 최종 판정은 예상 최저기온과 침낭 Comfort·Limit·Extreme 등급을 비교해 결정합니다.\\n"
                 f"침낭 Comfort 여유: {comfort_margin:+.1f} °C\\n"
                 f"매트: {mat_text}\\n"
-                "매트 R-value와 신체 조건은 화면의 참고 정보이며, 기존 모델의 최종 등급을 직접 변경하지 않습니다. 환경 조건은 별도 주의 문구로 표시합니다."
+                "매트 R-value와 신체 조건은 화면의 참고 정보이며, CE v1의 최종 등급을 직접 변경하지 않습니다. 환경 조건은 별도 주의 문구로 표시합니다."
             )
         if cautions:
             explanation += "\n\n환경 주의: " + ", ".join(cautions) + "."
         if selected_model == "swp_v1":
-            personal_text = (
-                "SWP v1 전용 개인 보정은 아직 적용하지 않습니다. "
-                "베타 모델의 체감 기록을 기존 모델 학습 데이터와 분리해 저장하며, "
-                "SWP 전용 데이터가 충분히 쌓인 뒤 별도로 검토할 예정입니다."
-            )
+            model, calibration_note = self.swp_personal_calibration()
+            current_features, feature_note = self.current_swp_features(bag, mat, comfort)
+            if model is not None and current_features is not None:
+                try:
+                    predicted = model.predict(current_features)
+                    personal_text = (
+                        f"개인 보정 추정 체감 추위: {predicted:.2f} / 4\n"
+                        f"SWP v1 실제 체감 기록 {model.sample_count}개로 계산한 Ridge 회귀 참고치입니다.\n"
+                        "이 값은 주관적 체감 추위 점수의 통계적 추정이며, SWP 기본 판정·경고를 변경하지 않습니다.\n"
+                        + calibration_note
+                    )
+                except ValueError as exc:
+                    personal_text = "현재 분석 조건은 개인 보정 학습 기록의 범위를 벗어나 추정치를 표시하지 않습니다. " + str(exc)
+            elif model is not None:
+                personal_text = "개인 보정 모델은 준비됐지만 현재 분석 조건의 입력이 부족합니다. " + feature_note
+            else:
+                personal_text = calibration_note + "\n" + feature_note
         else:
             coefficients, calibration_note = self.personal_calibration()
             personal_text = "개인 보정 결과: 아직 표시할 수 없습니다. " + calibration_note
@@ -1488,7 +1529,7 @@ class ColdSimulator(QWidget):
 
         if selected_model == "swp_v1" and swp_assessment is not None:
             warning = (
-                "SWP v1은 베타 단계의 참고용 규칙 모델입니다. 제품 표기 R-value가 4.0 미만이면 동계 기준선 미달로 "
+                "SWP v1은 참고용 규칙 모델입니다. 제품 표기 R-value가 4.0 미만이면 동계 기준선 미달로 "
                 "한 단계 보수적으로 조정합니다. R4.0~5.4는 동계 기본선, R5.5 이상은 혹한기 권장선입니다. "
                 "이 기준선은 장비 평가 기준이며 야영 안전을 보장하지 않습니다. R-value를 ℃로 환산하지 않습니다. "
                 "바람·강수·습기·환기·개인 민감도는 "
@@ -1496,7 +1537,7 @@ class ColdSimulator(QWidget):
             )
         else:
             warning = (
-                "기존 모델은 침낭 온도 등급과 예상 최저기온을 비교하는 참고 판정입니다. "
+                "CE v1은 침낭 온도 등급과 예상 최저기온을 비교하는 참고 판정입니다. "
                 "매트 R-value, 신체 조건, 개인 민감도는 최종 등급을 직접 변경하지 않습니다. "
                 "실제 체온이나 저체온 위험을 예측하지 않으며, 방한 의류와 장비를 건조한 상태로 정상 사용한다는 전제의 참고값입니다."
             )
@@ -1507,7 +1548,7 @@ class ColdSimulator(QWidget):
         warning = normalize_result_text(warning)
 
         dlg = QDialog(self)
-        dlg.setWindowTitle("혹한기 분석 결과 · SWP v1 BETA" if selected_model == "swp_v1" else "혹한기 분석 결과 · 기존 모델")
+        dlg.setWindowTitle("혹한기 분석 결과 · SWP v1" if selected_model == "swp_v1" else "혹한기 분석 결과 · CE v1")
         dlg.setMinimumSize(760, 650)
         dlg.resize(820, 760)
         dlg.setStyleSheet("""
@@ -1539,7 +1580,7 @@ class ColdSimulator(QWidget):
         hl = QVBoxLayout(hero)
         hl.setContentsMargins(20, 18, 20, 18)
         hl.setSpacing(9)
-        tag = QLabel("LAID-BACK CHECKER  /  COLD SIMULATOR  /  SWP v1 · BETA" if selected_model == "swp_v1" else "LAID-BACK CHECKER  /  COLD SIMULATOR  /  LEGACY MODEL")
+        tag = QLabel("LAID-BACK CHECKER  /  COLD SIMULATOR  /  SWP v1" if selected_model == "swp_v1" else "LAID-BACK CHECKER  /  COLD SIMULATOR  /  CE v1")
         tag.setObjectName("resultEyebrow")
         v = QLabel(verdict)
         v.setObjectName("resultTitle")
@@ -1557,7 +1598,7 @@ class ColdSimulator(QWidget):
         model_layout.setContentsMargins(18, 12, 18, 12)
         model_layout.setSpacing(5)
         model_heading = QLabel(
-            "적용 모델 · SWP v1 BETA" if selected_model == "swp_v1" else "적용 모델 · 기존 모델 (기본)"
+            "적용 모델 · SWP v1" if selected_model == "swp_v1" else "적용 모델 · CE v1 (이전 모델)"
         )
         model_heading.setObjectName("sectionTitle")
         model_explanation = QLabel(
@@ -1630,7 +1671,7 @@ class ColdSimulator(QWidget):
 
         details_card = QFrame(); details_card.setObjectName("resultCard")
         dl = QVBoxLayout(details_card); dl.setContentsMargins(18, 13, 18, 13); dl.setSpacing(7)
-        dt = QLabel("SWP v1 베타 평가 내역" if selected_model == "swp_v1" else "기존 모델 판정 기준"); dt.setObjectName("sectionTitle")
+        dt = QLabel("SWP v1 평가 내역" if selected_model == "swp_v1" else "CE v1 판정 기준"); dt.setObjectName("sectionTitle")
         dv = QLabel(details); dv.setObjectName("finePrint"); dv.setWordWrap(True)
         dl.addWidget(dt); dl.addWidget(dv)
         body.addWidget(details_card)
@@ -1639,7 +1680,7 @@ class ColdSimulator(QWidget):
         nl = QVBoxLayout(note_card); nl.setContentsMargins(18, 13, 18, 13); nl.setSpacing(6)
         nt = QLabel("판정 전제 및 주의사항"); nt.setObjectName("sectionTitle")
         nv = QLabel(
-            "키·몸무게는 초기 실험용 개인 지수에만 반영되며 실제 체온이나 저체온 위험을 예측하지 않습니다.\n"
+            "개인 보정 점수는 실제 체감 추위에 대한 통계적 참고치이며 실제 체온이나 저체온 위험을 예측하지 않습니다.\n"
             "이 판정은 베이스레이어 등 방한 의류를 갖춰 입고, 옷과 침낭이 마르며, 침낭·매트를 정상적으로 사용한다는 가정의 참고값입니다.\n"
             + warning
         )
@@ -1664,6 +1705,56 @@ class ColdSimulator(QWidget):
         actions.addWidget(save); actions.addWidget(close)
         root.addLayout(actions)
         dlg.exec()
+
+    def migrate_legacy_records_to_swp(self):
+        """Append SWP v1 reassessment copies while preserving CE v1 source records."""
+        if not self.save_path.exists():
+            return {"created": 0, "reassessed": 0, "eligible": 0}
+        try:
+            raw_text = self.save_path.read_text(encoding="utf-8")
+            data = json.loads(raw_text)
+        except Exception:
+            # Never replace a corrupt or unreadable user data file during migration.
+            return {"created": 0, "reassessed": 0, "eligible": 0}
+        if not isinstance(data, dict):
+            return {"created": 0, "reassessed": 0, "eligible": 0}
+        records = data.get("cold_records", [])
+        if not isinstance(records, list):
+            return {"created": 0, "reassessed": 0, "eligible": 0}
+        migrated, summary = swp_personal_calibration.migrate_ce_records_to_swp(records)
+        if not summary.get("created"):
+            return summary
+        try:
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+            backup = self.save_path.with_name(self.save_path.name + f".before_swp_migration_{timestamp}.bak")
+            if not backup.exists():
+                shutil.copy2(self.save_path, backup)
+            data["cold_records"] = migrated
+            migrations = data.setdefault("model_migrations", {})
+            if not isinstance(migrations, dict):
+                migrations = {}
+                data["model_migrations"] = migrations
+            migrations["ce_v1_to_swp_v1"] = {
+                "last_run": datetime.now().isoformat(timespec="seconds"),
+                "created": int(summary.get("created", 0)),
+                "reassessed": int(summary.get("reassessed", 0)),
+                "calibration_candidates": int(summary.get("eligible", 0)),
+                "source_records_preserved": True,
+            }
+            temp_path = self.save_path.with_suffix(self.save_path.suffix + ".tmp")
+            temp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            temp_path.replace(self.save_path)
+            self.records = [r for r in migrated if isinstance(r, dict)]
+            return summary
+        except Exception:
+            # Leave the original file untouched if atomic migration could not complete.
+            try:
+                temp_path = self.save_path.with_suffix(self.save_path.suffix + ".tmp")
+                if temp_path.exists():
+                    temp_path.unlink()
+            except Exception:
+                pass
+            return {"created": 0, "reassessed": 0, "eligible": 0}
 
     def load_records(self):
         try:
@@ -1693,6 +1784,28 @@ class ColdSimulator(QWidget):
         bn=b/bref-1.0
         return [dt,dr,bn,float(self.sensitivity.currentIndex())]
 
+    def current_swp_features(self, bag, mat, comfort=None):
+        """Build the same SWP empirical feature schema used for migrated records."""
+        mat_spec = str(mat.get("spec", "")) if mat else ""
+        r_match = re.search(r"R[\s-]?value\s*[:=]?\s*(\d+(?:\.\d+)?)", mat_spec, re.I)
+        structured_r = mat.get("r_value") if mat else None
+        pad_r = structured_r if structured_r is not None else (float(r_match.group(1)) if r_match else None)
+        record = {
+            "bag_comfort_c": comfort if comfort is not None else bag.get("comfort_c"),
+            "bag_spec": bag.get("spec", ""),
+            "min_temp_c": self.min_temp.value(),
+            "mat_r_value": pad_r,
+            "wind_m_s": self.wind.value(),
+            "gust_m_s": self.gust.value(),
+            "sensitivity": self.sensitivity.currentText(),
+        }
+        return swp_personal_calibration.build_swp_features(record)
+
+    def swp_personal_calibration(self):
+        """Fit a Ridge model using only SWP v1 records and SWP feature schema."""
+        self.load_records()
+        return swp_personal_calibration.fit_swp_ridge(self.records)
+
     def save_record(self,bag,mat,verdict,model_id="legacy"):
         rating,ok=QInputDialog.getInt(
             self,"실제 캠핑 후 체감 기록",
@@ -1718,14 +1831,24 @@ class ColdSimulator(QWidget):
              "mat_r_value":mat.get("r_value") if mat else None,
              "verdict":verdict,
              "prediction_model":model_id,
-             "prediction_model_label":"SWP v1 BETA" if model_id=="swp_v1" else "기존 모델",
-             "features":self.current_model_features(bag,mat),
+             "prediction_model_label":"SWP v1" if model_id=="swp_v1" else "CE v1",
              "observed_cold_rating":rating,
              "model_note":(
-                 "SWP v1 베타 평가 기록. SWP 전용 보정 전까지 기존 모델 개인 보정 학습에서 제외."
+                 "SWP v1 실제 체감 기록. SWP 전용 Ridge 보정 데이터로만 사용."
                  if model_id=="swp_v1" else
-                 "기존 모델의 실제 체감 기록."
+                 "CE v1의 실제 체감 기록."
              )}
+        if model_id == "swp_v1":
+            swp_features, swp_feature_note = self.current_swp_features(bag, mat, bag.get("comfort_c"))
+            if swp_features is not None:
+                rec[swp_personal_calibration.FEATURE_SCHEMA] = swp_features
+                rec["swp_calibration_eligible"] = True
+                rec["swp_calibration_note"] = "SWP v1 기능 입력값과 실제 체감 점수가 저장되었습니다."
+            else:
+                rec["swp_calibration_eligible"] = False
+                rec["swp_calibration_note"] = swp_feature_note
+        else:
+            rec["features"] = self.current_model_features(bag, mat)
         if not isinstance(data,dict):
             data={}
         if not isinstance(data.get("cold_records"),list):
@@ -1748,10 +1871,10 @@ class ColdSimulator(QWidget):
         for r in self.records:
             features=r.get("features")
             target=r.get("observed_cold_rating")
-            # Historical records without a model field belong to the legacy evaluator.
-            # SWP beta records are deliberately isolated until an SWP-specific calibrator exists.
+            # Historical records without a model field belong to CE v1.
+            # SWP v1 uses swp_personal_calibration.fit_swp_ridge() exclusively.
             record_model = r.get("prediction_model", "legacy")
-            if record_model == "legacy" and isinstance(features,list) and len(features)==4 and isinstance(target,(int,float)):
+            if record_model in ("legacy", "ce_v1") and isinstance(features,list) and len(features)==4 and isinstance(target,(int,float)):
                 rows.append(([1.0]+[float(x) for x in features],float(target)))
         if len(rows)<8:
             return None, f"실제 캠핑 후 체감 기록이 {len(rows)}개입니다. 개인 가중치 보정은 최소 8개부터 표시합니다."
@@ -1795,13 +1918,14 @@ class ColdSimulator(QWidget):
         note=QLabel("실제 체감 추위 기록을 선택해 삭제할 수 있습니다. 삭제한 기록은 개인 보정 계산에서 제외됩니다.")
         note.setWordWrap(True); note.setObjectName("mutedLabel"); lay.addWidget(note)
 
-        table=QTableWidget(0, 5)
-        table.setHorizontalHeaderLabels(["선택", "날짜", "장소/메모", "체감 추위", "예측 모델"])
+        table=QTableWidget(0, 6)
+        table.setHorizontalHeaderLabels(["선택", "날짜", "장비", "판정 결과", "체감 추위", "예측 모델"])
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         lay.addWidget(table, 1)
@@ -1826,13 +1950,19 @@ class ColdSimulator(QWidget):
                 saved=str(record.get("saved_at","날짜 정보 없음")).replace("T"," ")
                 table.setItem(row,1,QTableWidgetItem(saved))
                 table.setItem(row,2,QTableWidgetItem(str(record.get("bag") or "개인 기록")))
+                table.setItem(row,3,QTableWidgetItem(str(record.get("verdict") or "미기록")))
                 rating=record.get("observed_cold_rating","미기록")
-                table.setItem(row,3,QTableWidgetItem(f"{rating} / 4"))
-                model_label = record.get("prediction_model_label") or ("SWP v1 BETA" if record.get("prediction_model") == "swp_v1" else "기존 모델")
-                table.setItem(row,4,QTableWidgetItem(str(model_label)))
+                table.setItem(row,4,QTableWidgetItem(f"{rating} / 4"))
+                record_model = record.get("prediction_model", "legacy")
+                if record_model == "swp_v1":
+                    model_label = "SWP v1 (CE 재평가)" if record.get("migrated_from_model") else "SWP v1"
+                else:
+                    model_label = "CE v1"
+                table.setItem(row,5,QTableWidgetItem(model_label))
             status.setText(f"저장된 개인 보정 기록 {len(self.records)}개")
-            _, note_text=self.personal_calibration()
-            calibration.setText("개인 보정 상태: " + note_text)
+            _, ce_note = self.personal_calibration()
+            _, swp_note = self.swp_personal_calibration()
+            calibration.setText("CE v1 개인 보정: " + ce_note + "\nSWP v1 개인 보정: " + swp_note)
 
         def select_all(checked):
             state=Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
@@ -3405,7 +3535,7 @@ class MainWindow(QMainWindow):
         side_layout.addWidget(self.settings_button)
         side_layout.addSpacing(10)
 
-        version = QLabel("v0.1.2")
+        version = QLabel("v0.1.3")
         version.setObjectName("sideVersion")
         version.setAlignment(Qt.AlignmentFlag.AlignCenter)
         side_layout.addWidget(version)
