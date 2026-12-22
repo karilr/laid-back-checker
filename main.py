@@ -1,29 +1,33 @@
-"""Laid-back Checker v0.1.3 — lightweight, offline-first camping toolkit."""
+"""Laid-back Checker v0.3.0 — SWP v2.5 hybrid assessment with legacy history preserved."""
 import sys
 import json
 import re
 import math
 import shutil
+import base64
+import zlib
 from pathlib import Path
 from datetime import datetime
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, Property, QStandardPaths, Signal, QPoint, QPointF, QSize
-from PySide6.QtGui import QPainter, QColor, QFont, QDesktopServices, QIcon, QPixmap, QImage, QPen, QPolygonF, QLinearGradient
+from PySide6.QtGui import QPainter, QColor, QFont, QDesktopServices, QIcon, QPixmap, QImage, QPen, QPolygonF, QLinearGradient, QPainterPath
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QToolButton,
     QVBoxLayout, QHBoxLayout, QGridLayout, QStackedWidget, QSizePolicy,
     QDialog, QLineEdit, QComboBox, QDoubleSpinBox, QTextEdit, QFormLayout,
     QCheckBox, QMessageBox, QFileDialog, QScrollArea, QSplitter, QTableWidget,
-    QCalendarWidget, QAbstractSpinBox,
+    QCalendarWidget, QAbstractSpinBox, QProgressBar,
     QTableWidgetItem, QHeaderView, QDialogButtonBox, QInputDialog, QDateEdit, QLayout
 )
-from PySide6.QtCore import QUrl, QDate, QRectF
+from PySide6.QtCore import QUrl, QDate, QRectF, QTimer
 
-# SWP v1 is the default evaluator; CE v1 remains available for historical comparison.
-import swp_v1_engine  # noqa: F401
-import swp_personal_calibration
+# SWP v2.5 is the active evaluator. SWP v2, SWP v1 and CE v1 history remain preserved.
+import swp_v2_engine
+import swp_v2_personal_calibration
+import swp_v25_engine
+import korea_map_data
 
 APP_NAME = "Laid-back Checker"
-VERSION = "v0.1.3"
+VERSION = "v0.3.0"
 
 def resource_path(relative_path):
     """Return an asset path that works both from source and PyInstaller one-file builds."""
@@ -178,12 +182,11 @@ NAV_GROUPS = [
         ("nav_cold.png", "혹한기 시뮬레이터", 3),
     ],
     [
-        ("nav_condensation.png", "결로 계산기", 4),
-        ("nav_map.png", "야영 제한 지도", 5),
-        ("nav_guide.png", "캠핑 가이드", 6),
+        ("nav_map.png", "야영 제한 지도", 4),
+        ("nav_guide.png", "캠핑 가이드", 5),
     ],
 ]
-SETTINGS_NAV = ("nav_settings.png", "설정", 7)
+SETTINGS_NAV = ("nav_settings.png", "설정", 6)
 
 
 class NavButton(QPushButton):
@@ -219,12 +222,17 @@ class GearDialog(QDialog):
     """Compact, progressive-disclosure editor for gear metadata."""
     PACK_KEYS = ("pack_shape", "pack_length_cm", "pack_width_cm", "pack_height_cm")
     DETAIL_DEFS = {
-        "텐트": [("season", "사용 계절", ["3계절", "4계절"])],
-        "매트": [("r_value", "R-value (US/ASTM 표기)", None)],
+        "텐트": [
+            ("season", "사용 계절", ["3계절", "4계절"]),
+            ("rated_capacity", "제조사 표기 정원", ["미확인", "1인용", "2인용", "3인용", "4인용 이상"]),
+            ("wall_type", "텐트 벽체 구조", ["미확인", "싱글월", "더블월"]),
+        ],
+        "매트": [("r_value", "R-value (미국식 R)", None)],
         "침낭": [
             ("comfort_c", "Comfort 온도", None),
             ("limit_c", "Limit 온도", None),
             ("extreme_c", "Extreme 온도", None),
+            ("user_height_max_cm", "권장 최대 사용자 신장", None),
         ],
         "배낭": [("capacity_l", "용량", None)],
         "기타": [],
@@ -469,19 +477,35 @@ class GearDialog(QDialog):
                         idx = widget.findText(str(value))
                         if idx >= 0:
                             widget.setCurrentIndex(idx)
+                    if key == "rated_capacity":
+                        widget.setToolTip(
+                            "제조사가 표시한 권장 수용 인원입니다. 실제 사용 인원과 별개이며, "
+                            "텐트 내부 부피나 환기 성능을 뜻하지는 않습니다."
+                        )
+                    elif key == "wall_type":
+                        widget.setToolTip(
+                            "내벽 구조는 혹한기 시뮬레이터에서 선택한 텐트의 참고 정보로 표시됩니다."
+                        )
                 else:
                     widget = VerticalArrowDoubleSpinBox()
                     # Reserve the minimum value as an explicit "not entered" sentinel.
                     # R=0 remains a valid numeric entry above the -0.1 sentinel.
                     minimum = -80.0 if key.endswith("_c") else (-0.1 if key == "r_value" else 0.0)
-                    widget.setRange(minimum, 100.0)
+                    maximum = 230.0 if key == "user_height_max_cm" else 100.0
+                    widget.setRange(minimum, maximum)
                     widget.setDecimals(1)
                     widget.setSpecialValueText("미입력")
                     if key == "r_value":
                         widget.setToolTip(
-                            "제조사 제품의 US/ASTM식 R-value 숫자를 입력하세요. "
-                            "SWP v1 기준선: R4.0 미만=동계 기준선 미달, R4.0~5.4=동계 기본선, R5.5 이상=혹한기 권장선. "
-                            "RSI(m²·K/W) 값은 그대로 입력하지 마세요."
+                            "제조사 제품의 US R-value 숫자를 입력하세요. "
+                            "SWP v2의 R4.0·R5.5는 장비 참고 구간이며 보편적 안전 기준이 아닙니다. "
+                            "RSI(m²·K/W) 값은 변환 없이 그대로 입력하지 마세요."
+                        )
+                    elif key == "user_height_max_cm":
+                        widget.setSuffix(" cm")
+                        widget.setToolTip(
+                            "제조사가 권장하는 최대 사용자 신장 사양이 명시된 경우에만 입력하세요. "
+                            "이 값은 침낭 핏 경고에 사용하며 체온이나 보온 성능을 직접 계산하지 않습니다."
                         )
                     saved_value = self.field_values.get(key)
                     if saved_value is not None:
@@ -716,7 +740,7 @@ class GearManager(QWidget):
     @staticmethod
     def default_gear_items():
         return [
-            {"name":"텐트 (스펙 입력)","category":"텐트","weight_g":0,"spec":"","note":"","packed":False,"season":"3계절"},
+            {"name":"텐트 (스펙 입력)","category":"텐트","weight_g":0,"spec":"","note":"","packed":False,"season":"3계절","rated_capacity":"미확인","wall_type":"미확인"},
             {"name":"침낭 (스펙 입력)","category":"침낭","weight_g":0,"spec":"","note":"","packed":False},
             {"name":"매트 (스펙 입력)","category":"매트","weight_g":0,"spec":"","note":"","packed":False},
             {"name":"배낭 (스펙 입력)","category":"배낭","weight_g":0,"spec":"","note":"","packed":False},
@@ -953,7 +977,8 @@ class GearManager(QWidget):
         self.detail_weight.setText(f'{detail_weight:g} g')
         structured = []
         for key, label, suffix in (
-            ("season", "계절", ""), ("r_value", "R-value", ""),
+            ("season", "계절", ""), ("rated_capacity", "표기 정원", ""),
+            ("wall_type", "벽체 구조", ""), ("r_value", "R-value", ""),
             ("comfort_c", "Comfort", " °C"), ("limit_c", "Limit", " °C"),
             ("extreme_c", "Extreme", " °C"), ("capacity_l", "용량", " L"),
             ("pack_length_cm", "패킹 길이", " cm"),
@@ -1014,16 +1039,20 @@ class GearManager(QWidget):
 
 
 class ColdSimulator(QWidget):
-    """Conservative reference checker; not a physiological temperature predictor."""
+    """SWP v2.5 hybrid night-exposure and equipment assessment interface."""
     SENS = ["안 탐", "조금 탐", "보통", "많이 탐", "엄청 탐"]
 
     def __init__(self, save_path, parent=None):
         super().__init__(parent)
         self.save_path = Path(save_path)
         self.records = []
-        self.current_model = "swp_v1"  # SWP v1 is now the default evaluator.
+        self.active_set_items = None
+        self.active_set_name = "내 장비 목록"
+        self.night_profile = []
+        self.night_profile_meta = {}
+        self.current_model = swp_v25_engine.MODEL_ID  # SWP v2.5 is the active evaluator.
         self.load_records()
-        self.migration_summary = self.migrate_legacy_records_to_swp()
+        self.migration_summary = self.migrate_prior_records_to_swp_v2()
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(26, 26, 28, 24)
@@ -1032,29 +1061,29 @@ class ColdSimulator(QWidget):
         eyebrow.setObjectName("eyebrow")
         title = QLabel("COLD SIMULATOR")
         title.setObjectName("moduleTitle")
-        desc = QLabel("사용 장비와 야영 조건을 바탕으로 보온 적합성을 참고합니다.")
+        desc = QLabel("야간 시간별 기상·장비·인체 맥락을 함께 살펴보는 SWP v2.5 통합 평가입니다.")
         desc.setObjectName("moduleDesc")
         outer.addWidget(eyebrow)
         outer.addWidget(title)
         outer.addWidget(desc)
 
-        # SWP v1 is the default; CE v1 remains selectable for historical comparison.
+        # SWP v2.5 is the only active evaluator. SWP v2 and CE v1 history remain untouched.
         model_bar = QFrame()
         model_bar.setObjectName("modelPicker")
         model_row = QHBoxLayout(model_bar)
         model_row.setContentsMargins(12, 8, 12, 8)
         model_row.setSpacing(8)
-        model_label = QLabel("예측 모델")
+        model_label = QLabel("신규 분석 모델")
         model_label.setObjectName("mutedLabel")
         model_row.addWidget(model_label)
-        self.legacy_model_btn = QPushButton("CE v1 (이전 모델)")
-        self.legacy_model_btn.setCheckable(True)
+        self.legacy_model_btn = QPushButton("CE v1 (과거 기록 참고)")
+        self.legacy_model_btn.setCheckable(False)
         self.legacy_model_btn.setMinimumHeight(32)
-        self.legacy_model_btn.clicked.connect(lambda: self.set_model_mode("legacy"))
-        self.swp_model_btn = QPushButton("SWP v1")
+        self.legacy_model_btn.clicked.connect(self.show_ce_reference_notice)
+        self.swp_model_btn = QPushButton("SWP v2.5 (기본)")
         self.swp_model_btn.setCheckable(True)
         self.swp_model_btn.setMinimumHeight(32)
-        self.swp_model_btn.clicked.connect(lambda: self.set_model_mode("swp_v1"))
+        self.swp_model_btn.clicked.connect(lambda: self.set_model_mode("swp_v25"))
         model_row.addWidget(self.legacy_model_btn)
         model_row.addWidget(self.swp_model_btn)
         model_row.addStretch(1)
@@ -1074,7 +1103,31 @@ class ColdSimulator(QWidget):
         self.migration_notice_label.hide()
         outer.addWidget(self.migration_notice_label)
         self.update_migration_notice(self.migration_summary)
-        self.set_model_mode("swp_v1")
+        self.set_model_mode("swp_v25")
+
+        # Gear-set and cached weather bridge. Selecting a set scopes the simulator
+        # selectors to the packed items saved in that set; it never overwrites inventory.
+        source_bar = QFrame()
+        source_bar.setObjectName("modelPicker")
+        source_row = QHBoxLayout(source_bar)
+        source_row.setContentsMargins(12, 8, 12, 8)
+        source_row.setSpacing(8)
+        source_row.addWidget(QLabel("장비 구성"))
+        self.gear_set_pick = QComboBox()
+        self.gear_set_pick.setMinimumWidth(190)
+        source_row.addWidget(self.gear_set_pick, 1)
+        self.apply_gear_set_btn = QPushButton("세트 적용")
+        self.apply_gear_set_btn.clicked.connect(self.apply_selected_gear_set)
+        source_row.addWidget(self.apply_gear_set_btn)
+        self.weather_import_btn = QPushButton("최근 야간 예보 불러오기")
+        self.weather_import_btn.clicked.connect(self.apply_saved_weather_profile)
+        source_row.addWidget(self.weather_import_btn)
+        self.weather_clear_btn = QPushButton("예보 해제")
+        self.weather_clear_btn.setToolTip("시간별 예보 대신 최저·평균기온 수동 입력을 사용합니다.")
+        self.weather_clear_btn.clicked.connect(self.clear_weather_profile)
+        source_row.addWidget(self.weather_clear_btn)
+        outer.addWidget(source_bar)
+        self.refresh_gear_set_choices()
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
@@ -1105,16 +1158,31 @@ class ColdSimulator(QWidget):
         self.sensitivity.setCurrentText("보통")
         self.bag = QComboBox()
         self.mat = QComboBox()
+        self.sim_tent = QComboBox()
+        self.bag_condition = QComboBox()
+        self.bag_condition.addItems(["건조", "축축함", "젖음"])
+        self.clothing = QComboBox()
+        self.clothing.addItems(["미입력", "일반 수면복", "기능성 내의", "플리스·보온층", "다운·합성 보온복", "두꺼운 동계 레이어"])
         form1.addRow("키", self.height)
         form1.addRow("몸무게", self.body_weight)
         form1.addRow("추위 민감도", self.sensitivity)
         form1.addRow("침낭", self.bag)
         form1.addRow("매트", self.mat)
+        form1.addRow("텐트", self.sim_tent)
+        form1.addRow("침낭 상태", self.bag_condition)
+        form1.addRow("수면 의류", self.clothing)
         ll.addLayout(form1)
+        self.tent_meta_label = QLabel("텐트를 선택하면 표기 정원과 벽체 구조를 표시합니다.")
+        self.tent_meta_label.setWordWrap(True)
+        self.tent_meta_label.setObjectName("mutedLabel")
+        ll.addWidget(self.tent_meta_label)
+        self.sim_tent.currentIndexChanged.connect(self._on_sim_tent_changed)
         self.refresh_gear_choices()
 
         privacy = QLabel(
-            "신체 정보와 민감도는 참고용 보정에 사용됩니다. 실제 체온이나 저체온 위험을 예측하지 않습니다."
+            "키는 침낭 제조사의 권장 최대 신장 사양이 입력된 경우에만 핏 확인에 사용합니다. "
+            "몸무게는 기록에 보존하지만 검증되지 않은 추위 보정계수로 사용하지 않습니다. "
+            "바람·습도는 별도 환경 정보 및 개인 기록 변수로 다루며 실제 체온이나 저체온 위험을 예측하지 않습니다."
         )
         privacy.setObjectName("mutedLabel")
         privacy.setWordWrap(True)
@@ -1166,6 +1234,24 @@ class ColdSimulator(QWidget):
         self.shelter.addItems(["일반", "바람 노출", "바람 차단"])
         self.vent = QComboBox()
         self.vent.addItems(["보통", "환기 불량", "환기 양호"])
+        self.actual_people = QComboBox()
+        self.actual_people.addItems([str(i) for i in range(1, 9)])
+        self.actual_people.setCurrentText("1")
+        self.tent_wall_override = QComboBox()
+        self.tent_wall_override.addItems(["미확인", "싱글월", "더블월"])
+        self.indoor_measurement_toggle = QCheckBox("텐트 내부 온습도 실측값 입력")
+        self.indoor_temp = VerticalArrowDoubleSpinBox()
+        self.indoor_temp.setRange(-40, 50)
+        self.indoor_temp.setValue(0)
+        self.indoor_temp.setSuffix(" °C")
+        self.indoor_humidity = VerticalArrowDoubleSpinBox()
+        self.indoor_humidity.setRange(1, 100)
+        self.indoor_humidity.setValue(65)
+        self.indoor_humidity.setSuffix(" %")
+        self.indoor_temp.setEnabled(False)
+        self.indoor_humidity.setEnabled(False)
+        self.indoor_measurement_toggle.toggled.connect(self.indoor_temp.setEnabled)
+        self.indoor_measurement_toggle.toggled.connect(self.indoor_humidity.setEnabled)
 
         self.environment_toggle = QToolButton()
         self.environment_toggle.setObjectName("sectionToggle")
@@ -1188,8 +1274,19 @@ class ColdSimulator(QWidget):
         detail_form.addRow("강수·적설", self.precip)
         detail_form.addRow("지면 상태", self.ground)
         detail_form.addRow("설영 환경", self.shelter)
+        detail_form.addRow("실제 사용 인원", self.actual_people)
+        detail_form.addRow("텐트 벽체 구조", self.tent_wall_override)
         detail_form.addRow("텐트 환기", self.vent)
         detail_layout.addLayout(detail_form)
+        detail_layout.addWidget(self.indoor_measurement_toggle)
+        indoor_form = QFormLayout()
+        indoor_form.addRow("실내 온도 (실측)", self.indoor_temp)
+        indoor_form.addRow("실내 습도 (실측)", self.indoor_humidity)
+        detail_layout.addLayout(indoor_form)
+        moisture_note = QLabel("실내 온습도 실측값이 있으면 공기 상태의 이슬점만 계산해 참고로 표시합니다. 결로 발생 여부나 위험등급은 예측하지 않습니다.")
+        moisture_note.setWordWrap(True)
+        moisture_note.setObjectName("mutedLabel")
+        detail_layout.addWidget(moisture_note)
         self.environment_details.setVisible(False)
         self.environment_toggle.toggled.connect(
             lambda checked: (
@@ -1200,6 +1297,10 @@ class ColdSimulator(QWidget):
             )
         )
         rl.addWidget(self.environment_details)
+        self.weather_profile_label = QLabel("야간 시간별 예보 미적용 · 수동 기온 입력 사용")
+        self.weather_profile_label.setWordWrap(True)
+        self.weather_profile_label.setObjectName("mutedLabel")
+        rl.addWidget(self.weather_profile_label)
         rl.addStretch(1)
 
         split.addWidget(left)
@@ -1219,18 +1320,29 @@ class ColdSimulator(QWidget):
         outer.addLayout(bottom)
         self.set_model_mode(self.current_model)
 
-    def set_model_mode(self, model_id):
-        """Select SWP v1 or the retained CE v1 evaluator."""
-        self.current_model = "swp_v1" if model_id == "swp_v1" else "legacy"
-        self.legacy_model_btn.setChecked(self.current_model == "legacy")
-        self.swp_model_btn.setChecked(self.current_model == "swp_v1")
+    def set_model_mode(self, model_id="swp_v25"):
+        """Keep SWP v2.5 as the active evaluator for new assessments."""
+        self.current_model = swp_v25_engine.MODEL_ID
+        self.legacy_model_btn.setChecked(False)
+        self.swp_model_btn.setChecked(True)
         if hasattr(self, "analyze"):
-            self.analyze.setText("분석하기 · SWP v1" if self.current_model == "swp_v1" else "분석하기 · CE v1")
+            self.analyze.setText("종합 분석하기 · SWP v2.5")
+
+    def show_ce_reference_notice(self):
+        QMessageBox.information(
+            self,
+            "CE v1 · 이전 모델 기록",
+            "CE v1은 신규 분석에 사용하지 않는 보관용 이전 모델입니다.\n\n"
+            "기존 CE v1의 판정 결과와 개인 기록은 개인 기록 화면에서 그대로 확인할 수 있습니다. "
+            "과거 입력값으로 생성된 SWP v2 재평가 기록은 별도 항목으로 저장되며, "
+            "CE v1의 원본 판정과 개인 보정 데이터는 변경되지 않습니다.\n\n"
+            "새로운 혹한기 분석은 SWP v2.5로 진행됩니다."
+        )
 
     def show_model_guide(self):
         dlg = QDialog(self)
         dlg.setWindowTitle("예측 모델 안내")
-        dlg.resize(620, 520)
+        dlg.resize(650, 560)
         dlg.setStyleSheet("""
             QDialog { background: #171c18; color: #e8e9df; }
             QFrame#guideCard { background: #222a23; border: 1px solid #39443a; border-radius: 10px; }
@@ -1242,8 +1354,8 @@ class ColdSimulator(QWidget):
         root.setContentsMargins(18, 18, 18, 16)
         root.setSpacing(10)
         intro = QLabel(
-            "SWP v1은 기본 평가 모델이며, CE v1은 과거 판정 결과를 확인하기 위한 이전 모델입니다. "
-            "두 모델의 판정과 개인 보정 데이터는 서로 분리됩니다."
+            "SWP v2.5는 신규 분석에 사용하는 통합 하이브리드 모델입니다. 기존 SWP v2·SWP v1·CE v1의 과거 판정과 기록은 원본 그대로 보존합니다. "
+            "SWP v2.5는 기존 기록을 새 모델의 학습 데이터인 것처럼 자동 변환하지 않습니다."
         )
         intro.setWordWrap(True)
         intro.setObjectName("guideText")
@@ -1253,15 +1365,13 @@ class ColdSimulator(QWidget):
         swp_card.setObjectName("guideCard")
         swp_layout = QVBoxLayout(swp_card)
         swp_layout.setContentsMargins(14, 12, 14, 12)
-        swp_title = QLabel("SWP v1 · Severe Cold Weather Prediction Model · 기본 모델")
+        swp_title = QLabel("SWP v2.5 · 통합 하이브리드 모델")
         swp_title.setObjectName("guideTitle")
         swp_body = QLabel(
-            "침낭 온도 등급과 매트 R-value를 별도로 평가하고, 환경 위험은 경고로 표시합니다. "
-            "매트 제품 표기의 US R-value 기준으로 R4.0 미만은 동계 기본선 미달, R4.0~5.4는 동계 기본선, "
-            "R5.5 이상은 혹한기 권장 범주로 표시합니다. 이 구간은 장비 참고 기준이며 안전 보증이 아닙니다. "
-            "R-value를 ℃로 환산하지 않습니다. 실제 체감 기록이 최소 20개 이상이고 입력 조건과 실제 체감 점수에 충분한 변화가 있을 때 "
-            "SWP 전용 Ridge 보정 추정치를 별도 표시합니다. 학습 기록 범위 밖 조건에는 추정치를 표시하지 않으며, "
-            "기본 장비 판정을 덮어쓰지 않습니다."
+            "침낭 Comfort·Limit·Extreme 온도 경계와 매트 R-value를 핵심 제한요소로 유지하면서, 야간 시간별 기온 프로파일의 지속시간·누적 온도 부족도, "
+            "바람 진단, 습윤·지면·쉘터·환기, 체표면적 맥락과 장비 상태를 함께 표시합니다. "
+            "장비 표준값을 임의로 ℃나 인체 열저항으로 환산하지 않습니다. 시간별 노출도는 °C·h 요약이지 체온·저체온증 예측이 아닙니다. "
+            "개인 보정은 SWP v2.5 실제 야영 후 8단계 기록이 충분히 축적되기 전까지 비활성 상태입니다. 기존 SWP v2 학습 기록은 별도 보존합니다."
         )
         swp_body.setObjectName("guideText")
         swp_body.setWordWrap(True)
@@ -1276,8 +1386,8 @@ class ColdSimulator(QWidget):
         ce_title = QLabel("CE v1 · Cold Engine · 이전 모델")
         ce_title.setObjectName("guideTitle")
         ce_body = QLabel(
-            "침낭 Comfort·Limit·Extreme과 예상 최저기온을 비교하는 기존 판정 방식입니다. "
-            "과거 결과와 개인 보정 기록을 보존하며, 필요한 경우 비교용으로 선택할 수 있습니다."
+            "침낭 온도 등급 중심의 이전 판정 방식입니다. 신규 분석은 지원하지 않으며, 기존 CE v1 판정과 개인 기록은 읽기 전용으로 보존·열람합니다. "
+            "SWP v2와 SWP v2.5의 점수와 개인 보정 데이터는 서로 섞지 않습니다. 과거 SWP v2 기록은 보존용으로 열람할 수 있습니다."
         )
         ce_body.setObjectName("guideText")
         ce_body.setWordWrap(True)
@@ -1286,8 +1396,8 @@ class ColdSimulator(QWidget):
         root.addWidget(ce_card)
 
         caution = QLabel(
-            "두 모델 모두 실제 체온·저체온증 발생 여부를 예측하거나 야영 안전을 보장하지 않습니다. "
-            "SWP 개인 보정은 실제 체감 추위(0~4)를 추정하는 통계적 참고치이며 기본 판정을 변경하지 않습니다."
+            "개인 보정은 통계적 참고치이며 체온·저체온증을 예측하지 않습니다. "
+            "평가 등급은 입력된 장비와 예보 조건에 대한 안내이지 야영 안전 보증이 아닙니다."
         )
         caution.setObjectName("guideText")
         caution.setWordWrap(True)
@@ -1308,55 +1418,488 @@ class ColdSimulator(QWidget):
         created = int(summary.get("created", 0) or 0)
         if created <= 0:
             return
+        reassessed = int(summary.get("reassessed", 0) or 0)
+        relabel = int(summary.get("rating_relabel_required", 0) or 0)
         self.migration_notice_label.setText(
-            f"CE v1 과거 기록 {created}개를 SWP v1 방식으로 별도 재평가했습니다. "
-            f"원본은 보존되며, {int(summary.get('eligible', 0) or 0)}개가 개인 보정 후보입니다."
+            f"이전 모델 기록 {created}개를 호환성 보관용 SWP v2 사본으로 별도 재평가했습니다(완료 {reassessed}개). "
+            f"기존 0~4 체감 점수 중 {relabel}개는 별도 재지정이 필요합니다. 이 사본은 SWP v2.5 개인 학습에 자동 포함되지 않으며 원본은 보존됩니다."
         )
         self.migration_notice_label.show()
 
+    def gear_sets_dir(self):
+        folder = self.save_path.parent / "gear_sets"
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    def refresh_gear_set_choices(self):
+        if not hasattr(self, "gear_set_pick"):
+            return
+        current = self.active_set_name if hasattr(self, "active_set_name") else "내 장비 목록"
+        self.gear_set_pick.blockSignals(True)
+        self.gear_set_pick.clear()
+        self.gear_set_pick.addItem("내 장비 목록", None)
+        entries = []
+        for file in sorted(self.gear_sets_dir().glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True):
+            try:
+                payload = json.loads(file.read_text(encoding="utf-8"))
+                display = str(payload.get("name") or file.stem)
+            except Exception:
+                display = file.stem
+            entries.append((display, file))
+        seen = {}
+        for display, file in entries:
+            seen[display] = seen.get(display, 0) + 1
+            label = display if seen[display] == 1 else f"{display} ({seen[display]})"
+            self.gear_set_pick.addItem(label, str(file))
+        index = self.gear_set_pick.findText(current)
+        if index >= 0:
+            self.gear_set_pick.setCurrentIndex(index)
+        self.gear_set_pick.blockSignals(False)
+
+    def apply_selected_gear_set(self):
+        path = self.gear_set_pick.currentData()
+        if not path:
+            self.active_set_items = None
+            self.active_set_name = "내 장비 목록"
+            self.refresh_gear_choices()
+            self.weather_profile_label.setText("내 장비 목록을 사용 중입니다.")
+            return
+        try:
+            payload = json.loads(Path(path).read_text(encoding="utf-8"))
+            items = payload.get("gear_items") if isinstance(payload, dict) else None
+            if not isinstance(items, list) or not all(isinstance(x, dict) for x in items):
+                raise ValueError("장비 세트 파일 형식이 올바르지 않습니다.")
+            self.active_set_items = [dict(x) for x in items]
+            self.active_set_name = str(payload.get("name") or Path(path).stem)
+            packed = [x for x in self.active_set_items if x.get("packed")]
+            self.refresh_gear_choices()
+            if not packed:
+                QMessageBox.information(
+                    self, "장비 세트 적용",
+                    f'"{self.active_set_name}" 세트에는 체크된 장비가 없습니다.\n'
+                    "세트 안의 등록 장비 전체를 선택 목록으로 표시했습니다."
+                )
+            else:
+                QMessageBox.information(self, "장비 세트 적용", f'"{self.active_set_name}"의 체크된 장비를 시뮬레이터 선택 목록에 적용했습니다.')
+        except Exception as exc:
+            QMessageBox.warning(self, "장비 세트 불러오기 실패", str(exc))
+
+    def _sim_gear_items(self):
+        if self.active_set_items is not None:
+            packed = [x for x in self.active_set_items if x.get("packed")]
+            return packed if packed else list(self.active_set_items)
+        try:
+            if self.save_path.exists():
+                saved = json.loads(self.save_path.read_text(encoding="utf-8"))
+                items = saved.get("gear_items", []) if isinstance(saved, dict) else []
+                return [x for x in items if isinstance(x, dict)] if isinstance(items, list) else []
+        except Exception:
+            pass
+        return []
+
+    def refresh_gear_choices(self):
+        current_items = {}
+        for key in ("bag", "mat", "sim_tent"):
+            combo = getattr(self, key, None)
+            current = combo.currentData() if combo else None
+            current_items[key] = current.get("name") if isinstance(current, dict) else None
+        items = self._sim_gear_items()
+        for combo_name, category, empty_label in (
+            ("bag", "침낭", "등록 침낭 선택"),
+            ("mat", "매트", "등록 매트 선택"),
+            ("sim_tent", "텐트", "등록 텐트 선택"),
+        ):
+            combo = getattr(self, combo_name)
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItem(empty_label, None)
+            filtered = [x for x in items if x.get("category") == category]
+            for item in filtered:
+                capacity = f" · {item.get('rated_capacity')}" if category == "텐트" and item.get("rated_capacity") else ""
+                combo.addItem(f"{item.get('name', category)}{capacity}", item)
+            prior_name = current_items.get(combo_name)
+            if prior_name:
+                idx = next((i for i in range(1, combo.count())
+                            if isinstance(combo.itemData(i), dict) and combo.itemData(i).get("name") == prior_name), -1)
+                if idx >= 0:
+                    combo.setCurrentIndex(idx)
+            combo.blockSignals(False)
+        self._on_sim_tent_changed()
+
+    def _on_sim_tent_changed(self, *_):
+        if not hasattr(self, "tent_meta_label"):
+            return
+        item = self.sim_tent.currentData()
+        if not isinstance(item, dict):
+            self.tent_meta_label.setText("등록 텐트를 선택하면 표기 정원과 벽체 구조를 표시합니다.")
+            return
+        capacity = str(item.get("rated_capacity") or "미확인")
+        wall = str(item.get("wall_type") or "미확인")
+        # Reset to unknown when the newly selected tent has no saved wall type;
+        # otherwise a prior tent's value could silently leak into this assessment.
+        self.tent_wall_override.setCurrentText(wall if wall in ("싱글월", "더블월") else "미확인")
+        self.tent_meta_label.setText(
+            f"{item.get('name', '이름 없는 텐트')} · 제조사 표기 정원 {capacity} · 벽체 구조 {wall}. "
+            "실제 사용 인원은 아래 환경 조건에서 별도로 입력합니다."
+        )
+
+    def _read_save_payload(self):
+        try:
+            payload = json.loads(self.save_path.read_text(encoding="utf-8")) if self.save_path.exists() else {}
+            return payload if isinstance(payload, dict) else {}
+        except Exception:
+            return {}
+
+    def set_weather_profile_controls(self, profile_active):
+        for widget in (self.min_temp, self.avg_temp, self.wind, self.gust, self.humidity, self.precip):
+            widget.setEnabled(not profile_active)
+
+    def clear_weather_profile(self):
+        self.night_profile = []
+        self.night_profile_meta = {}
+        self.set_weather_profile_controls(False)
+        self.weather_profile_label.setText(
+            "야간 시간별 예보 프로파일 해제 · 현재 표시된 기온·바람·습도 값을 사용합니다. 필요하면 직접 수정하세요."
+        )
+
+    def apply_saved_weather_profile(self):
+        payload = self._read_save_payload()
+        stored = payload.get("swp25_night_profile")
+        if not isinstance(stored, dict) or not isinstance(stored.get("profile"), list) or not stored.get("profile"):
+            QMessageBox.information(self, "야간 예보 없음", "날씨 교차분석에서 예보를 불러온 뒤 '시뮬레이터로 보내기'를 눌러 주세요.")
+            return
+        self.night_profile = stored["profile"]
+        self.night_profile_meta = {k: v for k, v in stored.items() if k != "profile"}
+        self.set_weather_profile_controls(True)
+        bag = self.bag.currentData()
+        comfort = bag.get("comfort_c") if isinstance(bag, dict) else None
+        if comfort is None and isinstance(bag, dict):
+            match = re.search(r"comfort\s*[:=]?\s*(-?\d+(?:\.\d+)?)", str(bag.get("spec", "")), re.I)
+            comfort = float(match.group(1)) if match else -5.0
+        summary = swp_v25_engine.summarize_night_profile(self.night_profile, float(comfort))
+        if summary:
+            self.min_temp.setValue(summary.min_temperature_c)
+            self.avg_temp.setValue(summary.mean_temperature_c)
+            if summary.mean_wind_m_s is not None:
+                self.wind.setValue(summary.mean_wind_m_s)
+            if summary.max_gust_m_s is not None:
+                self.gust.setValue(summary.max_gust_m_s)
+            if summary.mean_relative_humidity_pct is not None:
+                self.humidity.setValue(summary.mean_relative_humidity_pct)
+            if summary.snowfall_detected:
+                self.precip.setCurrentText("눈")
+            elif summary.precipitation_detected:
+                self.precip.setCurrentText("비")
+            else:
+                self.precip.setCurrentText("없음")
+        location = self.night_profile_meta.get("location", "선택 장소")
+        date_text = self.night_profile_meta.get("date", "날짜 미상")
+        model = self.night_profile_meta.get("model_label", "예보 모델")
+        self.weather_profile_label.setText(
+            f"적용 예보: {location} · {date_text} 야간 · {model} · {len(self.night_profile)}개 시간별 시점. "
+            "수동 입력값 대신 야간 프로파일로 평가합니다."
+        )
+
     def showEvent(self, event):
         super().showEvent(event)
-        # Re-scan idempotently so CE records created later in this session are
-        # also copied when the user returns to the Cold Simulator.
-        latest_migration = self.migrate_legacy_records_to_swp()
+        latest_migration = self.migrate_prior_records_to_swp_v2()
         if latest_migration.get("created", 0):
             self.migration_summary = latest_migration
             self.update_migration_notice(latest_migration)
+        self.refresh_gear_set_choices()
         self.refresh_gear_choices()
 
-    def refresh_gear_choices(self):
-        current_bag = self.bag.currentData() if hasattr(self, "bag") else None
-        current_mat = self.mat.currentData() if hasattr(self, "mat") else None
-        self.bag.clear(); self.mat.clear()
-        items=[]
+    def swp_v25_calibration_records(self):
+        """Adapt only genuine v2.5 field ratings to the unchanged ordinal learner schema."""
+        adapted = []
+        for record in self.records:
+            if not isinstance(record, dict) or record.get("prediction_model") != "swp_v25":
+                continue
+            features = record.get(swp_v2_personal_calibration.FEATURE_SCHEMA)
+            rating = record.get("observed_cold_experience_v25")
+            if not isinstance(features, dict) or not isinstance(rating, int) or not 1 <= rating <= 8:
+                continue
+            item = dict(record)
+            item["prediction_model"] = "swp_v2"  # in-memory adapter only; file record stays v2.5
+            item[swp_v2_personal_calibration.FEATURE_SCHEMA] = features
+            item["observed_cold_experience_v2"] = rating
+            item["swp_v2_calibration_eligible"] = True
+            adapted.append(item)
+        return adapted
+
+    def swp_v25_personal_calibration(self):
+        self.load_records()
+        adapted = self.swp_v25_calibration_records()
+        return swp_v2_personal_calibration.fit_swp_v2_ordinal_ridge(adapted)
+
+    def _read_bag_temperature(self, bag):
+        spec = str(bag.get("spec", ""))
+        def parse(label):
+            match = re.search(label + r"\s*[:=]?\s*(-?\d+(?:\.\d+)?)", spec, re.I)
+            return float(match.group(1)) if match else None
+        comfort = bag.get("comfort_c") if bag.get("comfort_c") is not None else parse(r"comfort")
+        limit = bag.get("limit_c") if bag.get("limit_c") is not None else parse(r"limit")
+        extreme = bag.get("extreme_c") if bag.get("extreme_c") is not None else parse(r"extreme")
+        return comfort, limit, extreme
+
+    def _read_mat_r_value(self, mat):
+        if not isinstance(mat, dict):
+            return None
+        structured = mat.get("r_value")
+        if structured is not None:
+            return float(structured)
+        match = re.search(r"R[\s-]?value\s*[:=]?\s*(\d+(?:\.\d+)?)", str(mat.get("spec", "")), re.I)
+        return float(match.group(1)) if match else None
+
+    def analyze_swp_v25_conditions(self):
+        bag = self.bag.currentData()
+        mat = self.mat.currentData()
+        tent = self.sim_tent.currentData()
+        if not isinstance(bag, dict):
+            QMessageBox.information(self, "침낭 선택", "장비 관리 또는 장비 세트에서 침낭을 선택해 주세요.")
+            return
         try:
-            if self.save_path.exists():
-                saved=json.loads(self.save_path.read_text(encoding="utf-8"))
-                items=saved.get("gear_items",[]) if isinstance(saved,dict) else []
-                if not isinstance(items,list):
-                    items=[]
-                items=[x for x in items if isinstance(x,dict)]
-        except Exception:
-            items=[]
-        bags=[x for x in items if x.get("category")=="침낭"]
-        mats=[x for x in items if x.get("category")=="매트"]
-        self.bag.addItem("등록 장비 선택", None)
-        for x in bags: self.bag.addItem(x.get("name","침낭"),x)
-        self.mat.addItem("등록 장비 선택", None)
-        for x in mats: self.mat.addItem(x.get("name","매트"),x)
-        if current_bag:
-            ix = next((i for i in range(1,self.bag.count())
-                       if self.bag.itemData(i) and self.bag.itemData(i).get("name")==current_bag.get("name")), -1)
-            if ix >= 0: self.bag.setCurrentIndex(ix)
-        if current_mat:
-            ix = next((i for i in range(1,self.mat.count())
-                       if self.mat.itemData(i) and self.mat.itemData(i).get("name")==current_mat.get("name")), -1)
-            if ix >= 0: self.mat.setCurrentIndex(ix)
+            comfort, limit, extreme = self._read_bag_temperature(bag)
+            if comfort is None:
+                raise ValueError("침낭 Comfort 온도를 입력해 주세요.")
+            if limit is not None and comfort < limit or (limit is not None and extreme is not None and limit < extreme):
+                raise ValueError("침낭 온도 등급 순서를 Comfort ≥ Limit ≥ Extreme으로 확인해 주세요.")
+            r_mat = self._read_mat_r_value(mat)
+            tent = tent if isinstance(tent, dict) else {}
+            actual_people = int(self.actual_people.currentText())
+            indoor_temp = self.indoor_temp.value() if self.indoor_measurement_toggle.isChecked() else None
+            indoor_humidity = self.indoor_humidity.value() if self.indoor_measurement_toggle.isChecked() else None
+            result = swp_v25_engine.evaluate_swp_v25(
+                ambient_min_c=self.min_temp.value(),
+                ambient_avg_c=self.avg_temp.value(),
+                comfort_c=float(comfort), limit_c=limit, extreme_c=extreme,
+                pad_r_value=r_mat, wind_m_s=self.wind.value(), gust_m_s=self.gust.value(),
+                humidity_pct=self.humidity.value(), precipitation=self.precip.currentText(),
+                ground=self.ground.currentText(), shelter=self.shelter.currentText(),
+                ventilation=self.vent.currentText(), sensitivity_index=self.sensitivity.currentIndex(),
+                user_height_cm=self.height.value(), user_weight_kg=self.body_weight.value(),
+                bag_user_height_max_cm=bag.get("user_height_max_cm"),
+                night_profile=self.night_profile,
+                tent_name=tent.get("name"), tent_rated_capacity=tent.get("rated_capacity"),
+                tent_wall_type=self.tent_wall_override.currentText(), actual_people=actual_people,
+                bag_condition=self.bag_condition.currentText(), clothing=self.clothing.currentText(),
+                indoor_temp_c=indoor_temp, indoor_humidity_pct=indoor_humidity,
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            QMessageBox.warning(self, "입력값 확인", f"SWP v2.5 분석을 진행할 수 없습니다.\n{exc}")
+            return
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("혹한기 종합 분석 · SWP v2.5")
+        dlg.resize(780, 760)
+        dlg.setMinimumSize(680, 600)
+        root = QVBoxLayout(dlg)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setSpacing(10)
+        heading = QLabel(f"SWP v2.5 종합 판정 · {result.verdict}")
+        heading.setObjectName("detailTitle")
+        layout.addWidget(heading)
+        summary = QLabel(result.summary)
+        summary.setWordWrap(True)
+        summary.setObjectName("moduleDesc")
+        layout.addWidget(summary)
+
+        metrics = QLabel(
+            f"침낭 Comfort 여유: {result.comfort_margin_c:+.1f} °C\n"
+            f"Limit 여유: {result.limit_margin_c:+.1f} °C" if result.limit_margin_c is not None else
+            f"침낭 Comfort 여유: {result.comfort_margin_c:+.1f} °C\nLimit: 미입력"
+        )
+        metrics.setObjectName("detailValue")
+        metrics.setWordWrap(True)
+        layout.addWidget(metrics)
+        if result.profile:
+            profile_text = (
+                f"야간 예보 프로파일: {result.profile.point_count}개 시간별 시점 / 실제 연속 커버리지 {result.profile.covered_hours:.1f}시간\n"
+                f"기온 최저·평균·최고: {result.profile.min_temperature_c:.1f} / {result.profile.mean_temperature_c:.1f} / {result.profile.max_temperature_c:.1f} °C\n"
+                f"Comfort 미만: {result.profile.hours_below_comfort:.1f}시간 · 누적 온도 부족도: {result.profile.degree_hours_below_comfort_c_h:.1f} °C·h\n"
+                + (f"Limit 미만: {result.profile.hours_below_limit:.1f}시간" if result.profile.hours_below_limit is not None else "Limit 미만 시간: Limit 미입력")
+            )
+            profile_label = QLabel(profile_text)
+            profile_label.setWordWrap(True)
+            profile_label.setObjectName("moduleDesc")
+            layout.addWidget(profile_label)
+        else:
+            no_profile = QLabel("시간별 야간 예보가 없어 최저·평균기온 수동 입력으로 평가했습니다.")
+            no_profile.setObjectName("mutedLabel")
+            layout.addWidget(no_profile)
+
+        gear_text = (
+            f"침낭: {bag.get('name', '이름 미상')} · Comfort {comfort} / Limit {limit if limit is not None else '미입력'} / Extreme {extreme if extreme is not None else '미입력'} °C\n"
+            f"매트: {mat.get('name', '미선택') if isinstance(mat, dict) else '미선택'} · R-value {r_mat if r_mat is not None else '미입력'}\n"
+            f"텐트: {tent.get('name', '미선택')} · 표기 정원 {tent.get('rated_capacity', '미확인')} · {self.tent_wall_override.currentText()} · 실제 {actual_people}명\n"
+            f"침낭 상태: {self.bag_condition.currentText()} · 수면 의류: {self.clothing.currentText()} · 추위 민감도: {self.sensitivity.currentText()}"
+        )
+        gear_label = QLabel(gear_text)
+        gear_label.setObjectName("moduleDesc")
+        gear_label.setWordWrap(True)
+        layout.addWidget(gear_label)
+
+        if result.bsa_m2 is not None:
+            bsa_label = QLabel(
+                f"인체 맥락: 추정 체표면적 {result.bsa_m2:.2f} m² · 체표면적/체중 {result.bsa_per_kg:.4f} m²/kg · "
+                f"기준체형 대비 {result.relative_bsa_per_kg:.3f}배. 이 수치는 판정 점수를 직접 변경하지 않습니다."
+            )
+            bsa_label.setWordWrap(True)
+            bsa_label.setObjectName("moduleDesc")
+            layout.addWidget(bsa_label)
+        if result.external_convection_coefficient_w_m2k is not None:
+            h_label = QLabel(
+                f"외부 대류계수 참고치 h ≈ {result.external_convection_coefficient_w_m2k:.1f} W/m²·K. "
+                "개방 대기 진단값이며 텐트·침낭 내부 열전달계수나 체감온도로 환산하지 않습니다."
+            )
+            h_label.setWordWrap(True)
+            h_label.setObjectName("mutedLabel")
+            layout.addWidget(h_label)
+
+        if result.indoor_dew_point_c is not None:
+            moisture_label = QLabel(
+                f"실내 실측 온습도로 계산한 이슬점: {result.indoor_dew_point_c:.1f} °C. "
+                "이 값은 공기 상태의 참고 계산값입니다. 텐트 원단 표면온도·복사냉각·열교·기류를 측정하지 않으므로 "
+                "결로 발생 여부나 위험등급은 예측하지 않습니다."
+            )
+        else:
+            moisture_label = QLabel(
+                "실내 온습도 실측값 미입력. 결로 발생 여부나 위험등급은 SWP v2.5에서 예측하지 않습니다."
+            )
+        moisture_label.setWordWrap(True)
+        moisture_label.setObjectName("mutedLabel")
+        layout.addWidget(moisture_label)
+
+        if result.warnings:
+            warning = QLabel("주의사항\n• " + "\n• ".join(result.warnings))
+            warning.setWordWrap(True)
+            warning.setObjectName("moduleDesc")
+            layout.addWidget(warning)
+        diagnostics = QLabel("모델 진단\n• " + "\n• ".join(result.diagnostics) + "\n\n" + result.model_note)
+        diagnostics.setWordWrap(True)
+        diagnostics.setObjectName("mutedLabel")
+        layout.addWidget(diagnostics)
+        confidence = QLabel(f"입력 충실도: {result.input_completeness} · {result.completeness_note}")
+        confidence.setWordWrap(True)
+        confidence.setObjectName("mutedLabel")
+        layout.addWidget(confidence)
+        model, calibration_note = self.swp_v25_personal_calibration()
+        current_features, feature_note = self.current_swp_v2_features(bag, mat, comfort)
+        adapted_records = self.swp_v25_calibration_records()
+        progress = swp_v2_personal_calibration.progress_summary(adapted_records)
+        personal_text = (
+            f"SWP v2.5 실제 야영 기록 {progress['eligible_count']}개 / 초기 학습 기준 {progress['minimum']}개. "
+            f"체감 단계 다양성 {progress['unique_rating_count']}/8. {progress['note']}\n{calibration_note}"
+        )
+        if model is not None and current_features is not None:
+            try:
+                prediction = model.predict_level(current_features)
+                label = swp_v2_personal_calibration.EXPERIENCE_LABELS[prediction]
+                personal_text = f"개인 예상 체감: {prediction}단계 · {label}\n" + personal_text
+            except ValueError as exc:
+                personal_text += "\n현재 조건은 학습 범위를 벗어나 개인 추정을 표시하지 않습니다. " + str(exc)
+        else:
+            personal_text += "\n" + feature_note
+        personal_label = QLabel("개인 보정 참고\n" + personal_text)
+        personal_label.setWordWrap(True)
+        personal_label.setObjectName("mutedLabel")
+        layout.addWidget(personal_label)
+        scroll.setWidget(body)
+        root.addWidget(scroll, 1)
+
+        buttons = QHBoxLayout()
+        save_btn = QPushButton("실제 야영 후 체감 기록 저장")
+        save_btn.setObjectName("primaryButton")
+        save_btn.clicked.connect(lambda: self.save_swp_v25_record(bag, mat, tent, result))
+        close_btn = QPushButton("닫기")
+        close_btn.clicked.connect(dlg.accept)
+        buttons.addWidget(save_btn)
+        buttons.addStretch(1)
+        buttons.addWidget(close_btn)
+        root.addLayout(buttons)
+        dlg.exec()
+
+    def save_swp_v25_record(self, bag, mat, tent, assessment):
+        labels = [f"{level}. {label}" for level, label in swp_v2_personal_calibration.EXPERIENCE_LABELS.items()]
+        chosen, ok = QInputDialog.getItem(
+            self, "SWP v2.5 실제 야영 체감 기록",
+            "실제 야외 취침에서 추위를 어떻게 느꼈나요?\n1=따뜻함 · 8=추위로 수면/야영 중단",
+            labels, 1, False,
+        )
+        if not ok:
+            return
+        rating = labels.index(chosen) + 1
+        record = {
+            "saved_at": datetime.now().isoformat(timespec="minutes"),
+            "prediction_model": "swp_v25", "prediction_model_label": "SWP v2.5",
+            "gear_set_name": self.active_set_name,
+            "verdict": assessment.verdict, "swp_v25_assessment": assessment.to_dict(),
+            "height_cm": self.height.value(), "weight_kg": self.body_weight.value(),
+            "sensitivity": self.sensitivity.currentText(),
+            "min_temp_c": self.min_temp.value(), "avg_temp_c": self.avg_temp.value(),
+            "wind_m_s": self.wind.value(), "gust_m_s": self.gust.value(),
+            "humidity_pct": self.humidity.value(), "precipitation": self.precip.currentText(),
+            "ground": self.ground.currentText(), "shelter": self.shelter.currentText(),
+            "ventilation": self.vent.currentText(), "bag_condition": self.bag_condition.currentText(),
+            "clothing": self.clothing.currentText(), "actual_people": int(self.actual_people.currentText()),
+            "tent_wall_type": self.tent_wall_override.currentText(),
+            "indoor_temp_c": self.indoor_temp.value() if self.indoor_measurement_toggle.isChecked() else None,
+            "indoor_humidity_pct": self.indoor_humidity.value() if self.indoor_measurement_toggle.isChecked() else None,
+            "tent": tent.get("name") if isinstance(tent, dict) else None,
+            "tent_snapshot": dict(tent) if isinstance(tent, dict) else None,
+            "tent_rated_capacity": tent.get("rated_capacity") if isinstance(tent, dict) else None,
+            "bag": bag.get("name"), "bag_snapshot": dict(bag),
+            "bag_comfort_c": bag.get("comfort_c"), "bag_limit_c": bag.get("limit_c"),
+            "bag_extreme_c": bag.get("extreme_c"),
+            "mat": mat.get("name") if isinstance(mat, dict) else None,
+            "mat_snapshot": dict(mat) if isinstance(mat, dict) else None,
+            "mat_r_value": self._read_mat_r_value(mat),
+            "night_profile": list(self.night_profile),
+            "night_profile_meta": dict(self.night_profile_meta),
+            "observed_cold_experience_v25": rating,
+            "observed_cold_experience_label_v25": swp_v2_personal_calibration.EXPERIENCE_LABELS[rating],
+            "rating_scale_version": "swp_v25_1_to_8",
+        }
+        feature_source = {
+            "bag_comfort_c": bag.get("comfort_c"), "bag_spec": bag.get("spec", ""),
+            "min_temp_c": self.min_temp.value(), "avg_temp_c": self.avg_temp.value(),
+            "mat_r_value": self._read_mat_r_value(mat), "mat_spec": mat.get("spec", "") if isinstance(mat, dict) else "",
+            "wind_m_s": self.wind.value(), "gust_m_s": self.gust.value(),
+            "humidity_pct": self.humidity.value(), "sensitivity": self.sensitivity.currentText(),
+        }
+        features, note = swp_v2_personal_calibration.build_swp_v2_features(feature_source)
+        if features is not None:
+            record[swp_v2_personal_calibration.FEATURE_SCHEMA] = features
+            record["swp_v25_calibration_eligible"] = True
+            record["swp_v25_calibration_note"] = "SWP v2.5 실제 야영 8단계 체감 기록과 핵심 기상·장비 입력을 저장했습니다. 시간별 프로파일 진단은 별도 보존합니다."
+        else:
+            record["swp_v25_calibration_eligible"] = False
+            record["swp_v25_calibration_note"] = note
+        data = self._read_save_payload()
+        if not isinstance(data.get("cold_records"), list):
+            data["cold_records"] = []
+        data["cold_records"].append(record)
+        try:
+            self.save_path.parent.mkdir(parents=True, exist_ok=True)
+            temp = self.save_path.with_suffix(self.save_path.suffix + ".tmp")
+            temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            temp.replace(self.save_path)
+            self.records = data["cold_records"]
+            QMessageBox.information(self, "기록 저장", "SWP v2.5 분석 및 실제 야영 체감 기록을 저장했습니다.")
+        except Exception as exc:
+            QMessageBox.critical(self, "기록 저장 실패", f"기록을 저장하지 못했습니다.\n{exc}")
 
     def analyze_conditions(self):
         bag=self.bag.currentData()
         mat=self.mat.currentData()
         selected_model = self.current_model
+        if selected_model == "swp_v25":
+            self.analyze_swp_v25_conditions()
+            return
         if not bag:
             QMessageBox.information(self,"침낭 선택","장비 관리에서 침낭을 등록하거나 선택해 주세요.")
             return
@@ -1429,12 +1972,12 @@ class ColdSimulator(QWidget):
         if self.ground.currentText() in ["습윤","적설","결빙"]: cautions.append("습윤·눈·얼음 지면은 단열 저하 가능")
         if self.shelter.currentText()=="바람 노출" or self.wind.value()>=8 or self.gust.value()>=15: cautions.append("바람 노출 및 텐트 열손실 가능")
         if self.precip.currentText()!="없음": cautions.append("강수·적설로 인한 젖음 위험")
-        if self.vent.currentText()=="환기 불량": cautions.append("환기 불량은 결로·습기 축적 가능")
+        if self.vent.currentText()=="환기 불량": cautions.append("환기 불량: 쉘터 내부 공기 흐름과 환기구 상태를 확인")
 
         swp_assessment = None
-        if selected_model == "swp_v1":
+        if selected_model == "swp_v2":
             try:
-                swp_assessment = swp_v1_engine.evaluate_swp_v1(
+                swp_assessment = swp_v2_engine.evaluate_swp_v2(
                     ambient_min_c=t,
                     comfort_c=comfort,
                     limit_c=limit,
@@ -1448,9 +1991,12 @@ class ColdSimulator(QWidget):
                     shelter=self.shelter.currentText(),
                     ventilation=self.vent.currentText(),
                     sensitivity_index=self.sensitivity.currentIndex(),
+                    user_height_cm=self.height.value(),
+                    user_weight_kg=self.body_weight.value(),
+                    bag_user_height_max_cm=bag.get("user_height_max_cm"),
                 )
             except (TypeError, ValueError, OverflowError) as exc:
-                QMessageBox.warning(self, "입력값 확인", f"SWP v1 분석을 진행할 수 없습니다. 침낭 온도 등급과 매트 R-value를 확인해 주세요.\n{exc}")
+                QMessageBox.warning(self, "입력값 확인", f"SWP v2 분석을 진행할 수 없습니다. 침낭 온도 등급과 매트 R-value를 확인해 주세요.\n{exc}")
                 return
             verdict = swp_assessment.verdict
             explanation = swp_assessment.summary + "\\n\\n" + explanation
@@ -1462,22 +2008,27 @@ class ColdSimulator(QWidget):
             r_explain="매트 R-value가 없어 매트 단열 부족도 D_R은 지수에서 0으로 처리했으며, 결과 신뢰도가 낮습니다."
         else:
             r_explain=f"매트 단열 부족도 D_R = max(0, (4.0 - {r_mat:g}) / 4.0) = {d_r:.3f} (R_ref=4.0 가정)"
-        if selected_model == "swp_v1" and swp_assessment is not None:
+        if selected_model == "swp_v2" and swp_assessment is not None:
             pad_detail = (
                 f"매트 R-value: {swp_assessment.pad_r_value:g} / {swp_assessment.pad_status}"
                 if swp_assessment.pad_r_value is not None
                 else "매트 R-value: 미입력 / 단열 상태 미평가"
             )
-            downgrade_detail = (
-                f"매트 제한조건 적용: 기본 판정 {swp_assessment.base_verdict} → 최종 판정 {swp_assessment.verdict}"
-                if swp_assessment.pad_downgraded
-                else f"매트 제한조건 적용: 판정 하향 없음 (기본 판정 {swp_assessment.base_verdict})"
+            limit_detail = (
+                f"Limit 여유: {swp_assessment.limit_margin_c:+.1f} °C"
+                if swp_assessment.limit_margin_c is not None else "Limit 여유: 평가 제한"
+            )
+            extreme_detail = (
+                f"Extreme 여유: {swp_assessment.extreme_margin_c:+.1f} °C"
+                if swp_assessment.extreme_margin_c is not None else "Extreme 여유: 평가 제한"
             )
             details = (
-                f"Comfort 여유: {swp_assessment.comfort_margin_c:+.1f} °C\\n"
-                f"{pad_detail}\\n"
-                f"{downgrade_detail}\\n"
-                "바람·강수·습기·환기·개인 민감도는 현재 수치 페널티로 환산하지 않고 경고로 표시합니다.\\n"
+                f"종합 적합도: {swp_assessment.overall_level}단계 · {swp_assessment.verdict}\n"
+                f"침낭 상태: {swp_assessment.bag_status}\n"
+                f"Comfort 여유: {swp_assessment.comfort_margin_c:+.1f} °C\n"
+                f"{limit_detail}\n{extreme_detail}\n{pad_detail}\n"
+                f"평가 신뢰도: {swp_assessment.confidence} — {swp_assessment.confidence_note}\n"
+                "키·체중은 기록에 보존하며, 침낭의 권장 사용자 신장 사양이 확인되는 경우에만 핏 경고에 사용합니다.\n"
                 + swp_assessment.model_note
             )
         else:
@@ -1489,24 +2040,34 @@ class ColdSimulator(QWidget):
             )
         if cautions:
             explanation += "\n\n환경 주의: " + ", ".join(cautions) + "."
-        if selected_model == "swp_v1":
-            model, calibration_note = self.swp_personal_calibration()
-            current_features, feature_note = self.current_swp_features(bag, mat, comfort)
+        if selected_model == "swp_v2":
+            model, calibration_note = self.swp_v2_personal_calibration()
+            current_features, feature_note = self.current_swp_v2_features(bag, mat, comfort)
+            progress = swp_v2_personal_calibration.progress_summary(self.records)
+            progress_text = (
+                f"개인 보정 데이터: {progress['eligible_count']}개 적격 기록 / "
+                f"초기 계산 기준 {progress['minimum']}개 · {progress['stage']}\n"
+                f"체감 단계 다양성: {progress['unique_rating_count']}종류. {progress['note']}"
+            )
             if model is not None and current_features is not None:
                 try:
-                    predicted = model.predict(current_features)
+                    predicted_level = model.predict_level(current_features)
+                    predicted_label = swp_v2_personal_calibration.EXPERIENCE_LABELS[predicted_level]
                     personal_text = (
-                        f"개인 보정 추정 체감 추위: {predicted:.2f} / 4\n"
-                        f"SWP v1 실제 체감 기록 {model.sample_count}개로 계산한 Ridge 회귀 참고치입니다.\n"
-                        "이 값은 주관적 체감 추위 점수의 통계적 추정이며, SWP 기본 판정·경고를 변경하지 않습니다.\n"
-                        + calibration_note
+                        f"개인 예상 체감: {predicted_level}단계 · {predicted_label}\n"
+                        f"SWP v2의 8단계 체감 기록 {model.sample_count}개로 학습한 순서형 Ridge 참고 추정입니다.\n"
+                        "이는 실제 체감의 참고치이며 SWP 기본 적합도나 안전 경고를 변경하지 않습니다.\n"
+                        + progress_text + "\n" + calibration_note
                     )
                 except ValueError as exc:
-                    personal_text = "현재 분석 조건은 개인 보정 학습 기록의 범위를 벗어나 추정치를 표시하지 않습니다. " + str(exc)
+                    personal_text = (
+                        "현재 분석 조건은 개인 보정 학습 범위를 벗어나 추정 단계를 표시하지 않습니다. "
+                        + str(exc) + "\n" + progress_text
+                    )
             elif model is not None:
-                personal_text = "개인 보정 모델은 준비됐지만 현재 분석 조건의 입력이 부족합니다. " + feature_note
+                personal_text = "개인 보정 모델은 준비됐지만 현재 조건의 입력이 부족합니다. " + feature_note + "\n" + progress_text
             else:
-                personal_text = calibration_note + "\n" + feature_note
+                personal_text = calibration_note + "\n" + feature_note + "\n" + progress_text
         else:
             coefficients, calibration_note = self.personal_calibration()
             personal_text = "개인 보정 결과: 아직 표시할 수 없습니다. " + calibration_note
@@ -1527,13 +2088,13 @@ class ColdSimulator(QWidget):
         personal_label.setWordWrap(True)
         personal_label.setObjectName("moduleDesc")
 
-        if selected_model == "swp_v1" and swp_assessment is not None:
+        if selected_model == "swp_v2" and swp_assessment is not None:
             warning = (
-                "SWP v1은 참고용 규칙 모델입니다. 제품 표기 R-value가 4.0 미만이면 동계 기준선 미달로 "
-                "한 단계 보수적으로 조정합니다. R4.0~5.4는 동계 기본선, R5.5 이상은 혹한기 권장선입니다. "
-                "이 기준선은 장비 평가 기준이며 야영 안전을 보장하지 않습니다. R-value를 ℃로 환산하지 않습니다. "
-                "바람·강수·습기·환기·개인 민감도는 "
-                "현재 수치화하지 않고 경고로 표시합니다. 실제 체온이나 저체온 위험을 예측하지 않습니다."
+                "SWP v2는 침낭·매트·환경을 각각 평가하는 5단계 참고 모델입니다. "
+                "R4.0 미만은 동계 기본선 미달, R4.0~5.4는 동계 기본선, R5.5 이상은 혹한기 여유 범주로 표시합니다. "
+                "이 구간은 장비 참고 기준이며 보편적인 안전선이 아닙니다. R-value를 ℃로 환산하지 않습니다. "
+                "바람·습도·강수는 근거 없는 온도 페널티로 변환하지 않고 경고와 개인 기록 변수로 다룹니다. "
+                "실제 체온이나 저체온 위험을 예측하지 않습니다."
             )
         else:
             warning = (
@@ -1548,7 +2109,7 @@ class ColdSimulator(QWidget):
         warning = normalize_result_text(warning)
 
         dlg = QDialog(self)
-        dlg.setWindowTitle("혹한기 분석 결과 · SWP v1" if selected_model == "swp_v1" else "혹한기 분석 결과 · CE v1")
+        dlg.setWindowTitle("혹한기 분석 결과 · SWP v2" if selected_model == "swp_v2" else "혹한기 분석 결과 · CE v1")
         dlg.setMinimumSize(760, 650)
         dlg.resize(820, 760)
         dlg.setStyleSheet("""
@@ -1580,7 +2141,7 @@ class ColdSimulator(QWidget):
         hl = QVBoxLayout(hero)
         hl.setContentsMargins(20, 18, 20, 18)
         hl.setSpacing(9)
-        tag = QLabel("LAID-BACK CHECKER  /  COLD SIMULATOR  /  SWP v1" if selected_model == "swp_v1" else "LAID-BACK CHECKER  /  COLD SIMULATOR  /  CE v1")
+        tag = QLabel("LAID-BACK CHECKER  /  COLD SIMULATOR  /  SWP v2" if selected_model == "swp_v2" else "LAID-BACK CHECKER  /  COLD SIMULATOR  /  CE v1")
         tag.setObjectName("resultEyebrow")
         v = QLabel(verdict)
         v.setObjectName("resultTitle")
@@ -1598,17 +2159,16 @@ class ColdSimulator(QWidget):
         model_layout.setContentsMargins(18, 12, 18, 12)
         model_layout.setSpacing(5)
         model_heading = QLabel(
-            "적용 모델 · SWP v1" if selected_model == "swp_v1" else "적용 모델 · CE v1 (이전 모델)"
+            "적용 모델 · SWP v2" if selected_model == "swp_v2" else "적용 모델 · CE v1 (이전 모델)"
         )
         model_heading.setObjectName("sectionTitle")
         model_explanation = QLabel(
             (
-                "침낭 등급으로 기본 판정을 한 뒤 매트 R-value를 독립 기준선으로 평가합니다. "
-                "R4.0 미만은 동계 기준선 미달로 한 단계 보수적으로 조정하고, R4.0~5.4는 동계 기본선, "
-                "R5.5 이상은 혹한기 권장선으로 표시합니다. 기준선 충족만으로 전체 수면 시스템의 적합성을 보장하지 않습니다. "
-                "키·체중은 아직 수치 보정에 사용하지 않고, 환경·민감도는 경고로 표시합니다."
+                "침낭 온도 등급·매트 R-value·환경 위험을 독립 평가해 5단계 종합 적합도를 제공합니다. "
+                "실제 체감은 8단계로 기록하고 순서형 Ridge 개인 보정을 별도로 표시합니다. "
+                "키·체중은 기록에 보존하며, 침낭 핏 사양이 확인될 때만 신장 적합성 경고에 사용합니다."
             )
-            if selected_model == "swp_v1"
+            if selected_model == "swp_v2"
             else (
                 "침낭 Comfort·Limit·Extreme과 예상 최저기온을 비교하는 기존 판정 방식입니다. "
                 "매트·신체 정보는 최종 등급을 직접 바꾸지 않으며, 환경 주의사항은 별도로 안내합니다."
@@ -1671,7 +2231,7 @@ class ColdSimulator(QWidget):
 
         details_card = QFrame(); details_card.setObjectName("resultCard")
         dl = QVBoxLayout(details_card); dl.setContentsMargins(18, 13, 18, 13); dl.setSpacing(7)
-        dt = QLabel("SWP v1 평가 내역" if selected_model == "swp_v1" else "CE v1 판정 기준"); dt.setObjectName("sectionTitle")
+        dt = QLabel("SWP v2 평가 내역" if selected_model == "swp_v2" else "CE v1 판정 기준"); dt.setObjectName("sectionTitle")
         dv = QLabel(details); dv.setObjectName("finePrint"); dv.setWordWrap(True)
         dl.addWidget(dt); dl.addWidget(dv)
         body.addWidget(details_card)
@@ -1680,7 +2240,7 @@ class ColdSimulator(QWidget):
         nl = QVBoxLayout(note_card); nl.setContentsMargins(18, 13, 18, 13); nl.setSpacing(6)
         nt = QLabel("판정 전제 및 주의사항"); nt.setObjectName("sectionTitle")
         nv = QLabel(
-            "개인 보정 점수는 실제 체감 추위에 대한 통계적 참고치이며 실제 체온이나 저체온 위험을 예측하지 않습니다.\n"
+            "개인 보정은 8단계 실제 체감에 대한 통계적 참고치이며 실제 체온이나 저체온 위험을 예측하지 않습니다.\n"
             "이 판정은 베이스레이어 등 방한 의류를 갖춰 입고, 옷과 침낭이 마르며, 침낭·매트를 정상적으로 사용한다는 가정의 참고값입니다.\n"
             + warning
         )
@@ -1706,39 +2266,34 @@ class ColdSimulator(QWidget):
         root.addLayout(actions)
         dlg.exec()
 
-    def migrate_legacy_records_to_swp(self):
-        """Append SWP v1 reassessment copies while preserving CE v1 source records."""
+    def migrate_prior_records_to_swp_v2(self):
+        """Copy CE v1 and SWP v1 records into SWP v2 without altering source rows."""
         if not self.save_path.exists():
-            return {"created": 0, "reassessed": 0, "eligible": 0}
+            return {"created": 0, "reassessed": 0, "rating_relabel_required": 0}
         try:
-            raw_text = self.save_path.read_text(encoding="utf-8")
-            data = json.loads(raw_text)
+            data = json.loads(self.save_path.read_text(encoding="utf-8"))
         except Exception:
-            # Never replace a corrupt or unreadable user data file during migration.
-            return {"created": 0, "reassessed": 0, "eligible": 0}
-        if not isinstance(data, dict):
-            return {"created": 0, "reassessed": 0, "eligible": 0}
+            return {"created": 0, "reassessed": 0, "rating_relabel_required": 0}
+        if not isinstance(data, dict) or not isinstance(data.get("cold_records", []), list):
+            return {"created": 0, "reassessed": 0, "rating_relabel_required": 0}
         records = data.get("cold_records", [])
-        if not isinstance(records, list):
-            return {"created": 0, "reassessed": 0, "eligible": 0}
-        migrated, summary = swp_personal_calibration.migrate_ce_records_to_swp(records)
+        migrated, summary = swp_v2_personal_calibration.migrate_prior_records_to_swp_v2(records)
         if not summary.get("created"):
             return summary
         try:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-            backup = self.save_path.with_name(self.save_path.name + f".before_swp_migration_{timestamp}.bak")
-            if not backup.exists():
-                shutil.copy2(self.save_path, backup)
+            backup = self.save_path.with_name(self.save_path.name + f".before_swp_v2_migration_{timestamp}.bak")
+            shutil.copy2(self.save_path, backup)
             data["cold_records"] = migrated
             migrations = data.setdefault("model_migrations", {})
             if not isinstance(migrations, dict):
                 migrations = {}
                 data["model_migrations"] = migrations
-            migrations["ce_v1_to_swp_v1"] = {
+            migrations["prior_models_to_swp_v2"] = {
                 "last_run": datetime.now().isoformat(timespec="seconds"),
                 "created": int(summary.get("created", 0)),
                 "reassessed": int(summary.get("reassessed", 0)),
-                "calibration_candidates": int(summary.get("eligible", 0)),
+                "rating_relabel_required": int(summary.get("rating_relabel_required", 0)),
                 "source_records_preserved": True,
             }
             temp_path = self.save_path.with_suffix(self.save_path.suffix + ".tmp")
@@ -1747,14 +2302,13 @@ class ColdSimulator(QWidget):
             self.records = [r for r in migrated if isinstance(r, dict)]
             return summary
         except Exception:
-            # Leave the original file untouched if atomic migration could not complete.
             try:
                 temp_path = self.save_path.with_suffix(self.save_path.suffix + ".tmp")
                 if temp_path.exists():
                     temp_path.unlink()
             except Exception:
                 pass
-            return {"created": 0, "reassessed": 0, "eligible": 0}
+            return {"created": 0, "reassessed": 0, "rating_relabel_required": 0}
 
     def load_records(self):
         try:
@@ -1784,8 +2338,8 @@ class ColdSimulator(QWidget):
         bn=b/bref-1.0
         return [dt,dr,bn,float(self.sensitivity.currentIndex())]
 
-    def current_swp_features(self, bag, mat, comfort=None):
-        """Build the same SWP empirical feature schema used for migrated records."""
+    def current_swp_v2_features(self, bag, mat, comfort=None):
+        """Build the v2 feature set from the current analysis inputs."""
         mat_spec = str(mat.get("spec", "")) if mat else ""
         r_match = re.search(r"R[\s-]?value\s*[:=]?\s*(\d+(?:\.\d+)?)", mat_spec, re.I)
         structured_r = mat.get("r_value") if mat else None
@@ -1794,75 +2348,106 @@ class ColdSimulator(QWidget):
             "bag_comfort_c": comfort if comfort is not None else bag.get("comfort_c"),
             "bag_spec": bag.get("spec", ""),
             "min_temp_c": self.min_temp.value(),
+            "avg_temp_c": self.avg_temp.value(),
             "mat_r_value": pad_r,
             "wind_m_s": self.wind.value(),
             "gust_m_s": self.gust.value(),
+            "humidity_pct": self.humidity.value(),
             "sensitivity": self.sensitivity.currentText(),
         }
-        return swp_personal_calibration.build_swp_features(record)
+        return swp_v2_personal_calibration.build_swp_v2_features(record)
 
-    def swp_personal_calibration(self):
-        """Fit a Ridge model using only SWP v1 records and SWP feature schema."""
+    def swp_v2_personal_calibration(self):
+        """Fit the SWP v2 ordinal Ridge model from eligible SWP v2 observations only."""
         self.load_records()
-        return swp_personal_calibration.fit_swp_ridge(self.records)
+        return swp_v2_personal_calibration.fit_swp_v2_ordinal_ridge(self.records)
 
     def save_record(self,bag,mat,verdict,model_id="legacy"):
-        rating,ok=QInputDialog.getInt(
-            self,"실제 캠핑 후 체감 기록",
-            "실제 야외 취침 후 추위를 얼마나 느꼈나요?\\n0=전혀 춥지 않음, 1=약간, 2=보통, 3=많이 추움, 4=매우 추움",
-            2,0,4,1)
-        if not ok:
-            return
-        data={}
-        try:
-            if self.save_path.exists(): data=json.loads(self.save_path.read_text(encoding="utf-8"))
-        except Exception: data={}
-        rec={"saved_at":datetime.now().isoformat(timespec="minutes"),
-             "height_cm":self.height.value(),"weight_kg":self.body_weight.value(),
-             "sensitivity":self.sensitivity.currentText(),"min_temp_c":self.min_temp.value(),
-             "avg_temp_c":self.avg_temp.value(),"wind_m_s":self.wind.value(),
-             "gust_m_s":self.gust.value(),"humidity_pct":self.humidity.value(),
-             "precipitation":self.precip.currentText(),"ground":self.ground.currentText(),
-             "shelter":self.shelter.currentText(),"ventilation":self.vent.currentText(),
-             "bag":bag.get("name"),"bag_spec":bag.get("spec",""),
-             "bag_comfort_c":bag.get("comfort_c"),"bag_limit_c":bag.get("limit_c"),
-             "bag_extreme_c":bag.get("extreme_c"),
-             "mat":mat.get("name") if mat else None,"mat_spec":mat.get("spec","") if mat else "",
-             "mat_r_value":mat.get("r_value") if mat else None,
-             "verdict":verdict,
-             "prediction_model":model_id,
-             "prediction_model_label":"SWP v1" if model_id=="swp_v1" else "CE v1",
-             "observed_cold_rating":rating,
-             "model_note":(
-                 "SWP v1 실제 체감 기록. SWP 전용 Ridge 보정 데이터로만 사용."
-                 if model_id=="swp_v1" else
-                 "CE v1의 실제 체감 기록."
-             )}
-        if model_id == "swp_v1":
-            swp_features, swp_feature_note = self.current_swp_features(bag, mat, bag.get("comfort_c"))
-            if swp_features is not None:
-                rec[swp_personal_calibration.FEATURE_SCHEMA] = swp_features
-                rec["swp_calibration_eligible"] = True
-                rec["swp_calibration_note"] = "SWP v1 기능 입력값과 실제 체감 점수가 저장되었습니다."
-            else:
-                rec["swp_calibration_eligible"] = False
-                rec["swp_calibration_note"] = swp_feature_note
+        if model_id == "swp_v2":
+            labels = [f"{level}. {label}" for level, label in swp_v2_personal_calibration.EXPERIENCE_LABELS.items()]
+            chosen, ok = QInputDialog.getItem(
+                self,
+                "실제 캠핑 후 체감 기록",
+                "실제 야외 취침에서 추위를 어떻게 느꼈나요?\n가장 가까운 경험 하나를 선택하세요.",
+                labels,
+                1,
+                False,
+            )
+            if not ok:
+                return
+            rating = labels.index(chosen) + 1
         else:
+            rating, ok = QInputDialog.getInt(
+                self,
+                "CE v1 실제 캠핑 후 체감 기록",
+                "기존 CE v1 척도(0~4)로 기록합니다.\n0=전혀 춥지 않음, 4=매우 추움",
+                2, 0, 4, 1,
+            )
+            if not ok:
+                return
+        data = {}
+        try:
+            if self.save_path.exists():
+                data = json.loads(self.save_path.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+        rec = {
+            "saved_at": datetime.now().isoformat(timespec="minutes"),
+            "height_cm": self.height.value(),
+            "weight_kg": self.body_weight.value(),
+            "sensitivity": self.sensitivity.currentText(),
+            "min_temp_c": self.min_temp.value(),
+            "avg_temp_c": self.avg_temp.value(),
+            "wind_m_s": self.wind.value(),
+            "gust_m_s": self.gust.value(),
+            "humidity_pct": self.humidity.value(),
+            "precipitation": self.precip.currentText(),
+            "ground": self.ground.currentText(),
+            "shelter": self.shelter.currentText(),
+            "ventilation": self.vent.currentText(),
+            "bag": bag.get("name"),
+            "bag_spec": bag.get("spec", ""),
+            "bag_comfort_c": bag.get("comfort_c"),
+            "bag_limit_c": bag.get("limit_c"),
+            "bag_extreme_c": bag.get("extreme_c"),
+            "bag_user_height_max_cm": bag.get("user_height_max_cm"),
+            "mat": mat.get("name") if mat else None,
+            "mat_spec": mat.get("spec", "") if mat else "",
+            "mat_r_value": mat.get("r_value") if mat else None,
+            "verdict": verdict,
+            "prediction_model": model_id,
+            "prediction_model_label": "SWP v2" if model_id == "swp_v2" else "CE v1",
+        }
+        if model_id == "swp_v2":
+            rec["observed_cold_experience_v2"] = rating
+            rec["observed_cold_experience_label_v2"] = swp_v2_personal_calibration.EXPERIENCE_LABELS[rating]
+            rec["rating_scale_version"] = "swp_v2_1_to_8"
+            swp_features, swp_feature_note = self.current_swp_v2_features(bag, mat, bag.get("comfort_c"))
+            if swp_features is not None:
+                rec[swp_v2_personal_calibration.FEATURE_SCHEMA] = swp_features
+                rec["swp_v2_calibration_eligible"] = True
+                rec["swp_v2_calibration_note"] = "SWP v2 8단계 실제 체감 기록과 입력값이 저장되었습니다."
+            else:
+                rec["swp_v2_calibration_eligible"] = False
+                rec["swp_v2_calibration_note"] = swp_feature_note
+        else:
+            rec["observed_cold_rating"] = rating
+            rec["model_note"] = "CE v1의 실제 체감 기록."
             rec["features"] = self.current_model_features(bag, mat)
-        if not isinstance(data,dict):
-            data={}
-        if not isinstance(data.get("cold_records"),list):
-            data["cold_records"]=[]
+        if not isinstance(data, dict):
+            data = {}
+        if not isinstance(data.get("cold_records"), list):
+            data["cold_records"] = []
         data["cold_records"].append(rec)
         try:
-            self.save_path.parent.mkdir(parents=True,exist_ok=True)
-            temp_path=self.save_path.with_suffix(self.save_path.suffix + ".tmp")
-            temp_path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+            self.save_path.parent.mkdir(parents=True, exist_ok=True)
+            temp_path = self.save_path.with_suffix(self.save_path.suffix + ".tmp")
+            temp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             temp_path.replace(self.save_path)
-            self.records=data["cold_records"]
-            QMessageBox.information(self,"기록 저장","실제 캠핑 체감 기록을 저장했습니다.")
-        except Exception as e:
-            QMessageBox.critical(self,"기록 저장 실패",f"개인 기록을 저장하지 못했습니다. 저장 공간과 파일 권한을 확인해 주세요.\n{e}")
+            self.records = data["cold_records"]
+            QMessageBox.information(self, "기록 저장", "실제 캠핑 체감 기록을 저장했습니다.")
+        except Exception as exc:
+            QMessageBox.critical(self, "기록 저장 실패", f"개인 기록을 저장하지 못했습니다. 저장 공간과 파일 권한을 확인해 주세요.\n{exc}")
 
     def personal_calibration(self):
         """Ridge regression trained only on explicit post-trip user ratings."""
@@ -1872,7 +2457,7 @@ class ColdSimulator(QWidget):
             features=r.get("features")
             target=r.get("observed_cold_rating")
             # Historical records without a model field belong to CE v1.
-            # SWP v1 uses swp_personal_calibration.fit_swp_ridge() exclusively.
+            # SWP v2 uses swp_v2_personal_calibration.fit_swp_v2_ordinal_ridge() exclusively.
             record_model = r.get("prediction_model", "legacy")
             if record_model in ("legacy", "ce_v1") and isinstance(features,list) and len(features)==4 and isinstance(target,(int,float)):
                 rows.append(([1.0]+[float(x) for x in features],float(target)))
@@ -1915,7 +2500,10 @@ class ColdSimulator(QWidget):
         dlg.setWindowTitle("개인 보정 기록 관리")
         dlg.resize(720, 520)
         lay=QVBoxLayout(dlg)
-        note=QLabel("실제 체감 추위 기록을 선택해 삭제할 수 있습니다. 삭제한 기록은 개인 보정 계산에서 제외됩니다.")
+        note=QLabel(
+            "실제 체감 추위 기록을 선택해 삭제하거나, 과거 기록의 체감 단계를 새 1~8 척도로 다시 지정할 수 있습니다. "
+            "개인 보정은 입력 조건이 충분한 SWP v2 기록만 사용하며, CE v1의 원본 기록은 별도로 보존됩니다."
+        )
         note.setWordWrap(True); note.setObjectName("mutedLabel"); lay.addWidget(note)
 
         table=QTableWidget(0, 6)
@@ -1933,6 +2521,12 @@ class ColdSimulator(QWidget):
         status=QLabel()
         status.setObjectName("mutedLabel")
         lay.addWidget(status)
+        progress_bar = QProgressBar()
+        progress_bar.setRange(0, 100)
+        progress_bar.setTextVisible(True)
+        progress_bar.setFormat("초기 기록 기준 진행률 %p%")
+        progress_bar.setFixedHeight(18)
+        lay.addWidget(progress_bar)
         calibration=QLabel()
         calibration.setWordWrap(True)
         calibration.setObjectName("mutedLabel")
@@ -1951,18 +2545,44 @@ class ColdSimulator(QWidget):
                 table.setItem(row,1,QTableWidgetItem(saved))
                 table.setItem(row,2,QTableWidgetItem(str(record.get("bag") or "개인 기록")))
                 table.setItem(row,3,QTableWidgetItem(str(record.get("verdict") or "미기록")))
-                rating=record.get("observed_cold_rating","미기록")
-                table.setItem(row,4,QTableWidgetItem(f"{rating} / 4"))
                 record_model = record.get("prediction_model", "legacy")
-                if record_model == "swp_v1":
-                    model_label = "SWP v1 (CE 재평가)" if record.get("migrated_from_model") else "SWP v1"
+                if record_model == "swp_v25":
+                    rating = record.get("observed_cold_experience_v25")
+                    rating_text = f"{rating} / 8" if rating is not None else "미기록"
+                    model_label = "SWP v2.5"
+                elif record_model == "swp_v2":
+                    rating = record.get("observed_cold_experience_v2")
+                    if rating is not None:
+                        rating_text = f"{rating} / 8"
+                    elif record.get("swp_v2_rating_migration_required"):
+                        rating_text = "구척도 보존 · 재지정 필요"
+                    else:
+                        rating_text = "미기록"
+                    model_label = f"SWP v2 ({record.get('migrated_from_model')} 이전)" if record.get("migrated_from_model") else "SWP v2 (보존)"
+                elif record_model == "swp_v1":
+                    old_rating = record.get("observed_cold_rating", "미기록")
+                    rating_text = f"구척도 {old_rating} / 4" if old_rating != "미기록" else "미기록"
+                    model_label = "SWP v1 (보존)"
                 else:
+                    rating = record.get("observed_cold_rating", "미기록")
+                    rating_text = f"{rating} / 4" if rating != "미기록" else "미기록"
                     model_label = "CE v1"
+                table.setItem(row,4,QTableWidgetItem(rating_text))
                 table.setItem(row,5,QTableWidgetItem(model_label))
-            status.setText(f"저장된 개인 보정 기록 {len(self.records)}개")
+            progress_records = self.swp_v25_calibration_records()
+            progress = swp_v2_personal_calibration.progress_summary(progress_records)
+            status.setText(
+                f"저장된 기록 {len(self.records)}개 · SWP v2.5 개인 보정 적격 기록 {progress['eligible_count']}개 / "
+                f"초기 기준 {progress['minimum']}개 · {progress['stage']}\n"
+                f"체감 단계 다양성 {progress['unique_rating_count']}/8 · 핵심 입력 다양성 {progress['active_feature_count']}/7"
+            )
+            progress_bar.setValue(int(progress["progress_ratio"] * 100))
+            progress_bar.setFormat(
+                f"적격 기록 {progress['eligible_count']} / {progress['minimum']}개 · 초기 기록 기준 진행률 %p%%"
+            )
             _, ce_note = self.personal_calibration()
-            _, swp_note = self.swp_personal_calibration()
-            calibration.setText("CE v1 개인 보정: " + ce_note + "\nSWP v1 개인 보정: " + swp_note)
+            _, swp_note = self.swp_v25_personal_calibration()
+            calibration.setText("CE v1 과거 보정: " + ce_note + "\nSWP v2 개인 보정: 별도 보존\nSWP v2.5 개인 보정: " + swp_note + "\n" + progress["note"])
 
         def select_all(checked):
             state=Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
@@ -2010,6 +2630,65 @@ class ColdSimulator(QWidget):
                 QMessageBox.critical(dlg,"삭제 실패",f"기록을 저장하지 못했습니다.\\n{e}")
                 self.load_records()
 
+        def reclassify_selected():
+            indexes = []
+            for row in range(table.rowCount()):
+                item = table.item(row, 0)
+                if item and item.checkState() == Qt.CheckState.Checked:
+                    idx = item.data(Qt.ItemDataRole.UserRole)
+                    if isinstance(idx, int):
+                        indexes.append(idx)
+            candidates = [
+                idx for idx in indexes
+                if 0 <= idx < len(self.records)
+                and self.records[idx].get("prediction_model") == "swp_v2"
+                and self.records[idx].get("observed_cold_experience_v2") is None
+                and self.records[idx].get("swp_v2_reassessment", {}).get("status") == "reassessed"
+            ]
+            if not candidates:
+                QMessageBox.information(
+                    dlg, "재지정할 기록 없음",
+                    "선택한 기록 중 SWP v2로 재평가되었지만 새 1~8 체감 단계가 아직 지정되지 않은 기록이 없습니다."
+                )
+                return
+            labels = [f"{level}. {label}" for level, label in swp_v2_personal_calibration.EXPERIENCE_LABELS.items()]
+            changed = 0
+            for idx in candidates:
+                record = self.records[idx]
+                chosen, ok = QInputDialog.getItem(
+                    dlg,
+                    "과거 야영 경험 다시 지정",
+                    f"{record.get('saved_at', '과거 기록')}의 실제 추위 경험을 새 1~8 척도로 지정하세요.\n"
+                    "과거 0~4 점수는 자동 환산하지 않았습니다. 기억이 불확실하면 취소하세요.",
+                    labels,
+                    1,
+                    False,
+                )
+                if not ok:
+                    break
+                rating = labels.index(chosen) + 1
+                record["observed_cold_experience_v2"] = rating
+                record["observed_cold_experience_label_v2"] = swp_v2_personal_calibration.EXPERIENCE_LABELS[rating]
+                record["rating_scale_version"] = "swp_v2_1_to_8"
+                record["swp_v2_rating_migration_required"] = False
+                has_features = isinstance(record.get(swp_v2_personal_calibration.FEATURE_SCHEMA), dict)
+                record["swp_v2_calibration_eligible"] = bool(has_features)
+                record["swp_v2_rating_reclassified_at"] = datetime.now().isoformat(timespec="minutes")
+                record["swp_v2_calibration_note"] = (
+                    "사용자가 과거 실제 경험을 SWP v2 1~8 척도로 다시 지정했습니다."
+                    if has_features else
+                    "체감 단계는 새로 지정했지만 입력 특성이 부족해 개인 보정에는 포함되지 않습니다."
+                )
+                changed += 1
+            if changed:
+                try:
+                    write_records()
+                    refresh()
+                    QMessageBox.information(dlg, "재지정 완료", f"{changed}개 기록의 체감 단계를 새 척도로 저장했습니다.")
+                except Exception as exc:
+                    QMessageBox.critical(dlg, "저장 실패", f"새 체감 단계를 저장하지 못했습니다.\n{exc}")
+                    self.load_records()
+
         def delete_all():
             if not self.records:
                 return
@@ -2035,14 +2714,16 @@ class ColdSimulator(QWidget):
         none_btn=QPushButton("선택 해제")
         delete_btn=QPushButton("선택 삭제")
         delete_all_btn=QPushButton("전체 삭제")
+        reclassify_btn=QPushButton("과거 기록 8단계 재지정")
         delete_btn.setObjectName("dangerButton")
         delete_all_btn.setObjectName("dangerButton")
         all_btn.clicked.connect(lambda: select_all(True))
         none_btn.clicked.connect(lambda: select_all(False))
         delete_btn.clicked.connect(delete_selected)
         delete_all_btn.clicked.connect(delete_all)
+        reclassify_btn.clicked.connect(reclassify_selected)
         controls.addWidget(all_btn); controls.addWidget(none_btn)
-        controls.addStretch(1); controls.addWidget(delete_btn); controls.addWidget(delete_all_btn)
+        controls.addStretch(1); controls.addWidget(reclassify_btn); controls.addWidget(delete_btn); controls.addWidget(delete_all_btn)
         lay.addLayout(controls)
         close=QPushButton("닫기")
         close.clicked.connect(dlg.accept)
@@ -2050,593 +2731,6 @@ class ColdSimulator(QWidget):
         refresh()
         dlg.exec()
 
-
-
-class CondensationChecker(QWidget):
-    """Dew-point based condensation risk reference tool."""
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        outer=QVBoxLayout(self)
-        outer.setContentsMargins(26, 26, 28, 24)
-        outer.setSpacing(14)
-
-        eyebrow=QLabel("LAID-BACK CHECKER  /  MODULE"); eyebrow.setObjectName("eyebrow")
-        title=QLabel("CONDENSATION CHECKER"); title.setObjectName("moduleTitle")
-        desc=QLabel("현장에서 측정한 온습도와 텐트 조건으로 결로 위험을 참고합니다.")
-        desc.setObjectName("moduleDesc")
-        outer.addWidget(eyebrow); outer.addWidget(title); outer.addWidget(desc)
-
-        split=QSplitter(Qt.Orientation.Horizontal)
-        left=QFrame(); left.setObjectName("gearPanel")
-        ll=QVBoxLayout(left); ll.setContentsMargins(16,14,16,14); ll.setSpacing(10)
-        ltitle=QLabel("온습도 측정값"); ltitle.setObjectName("panelTitle"); ll.addWidget(ltitle)
-        f1=QFormLayout()
-        self.out_temp=self.make_spin(-60,50,-8," °C")
-        self.out_hum=self.make_spin(0,100,70," %")
-        self.in_temp=self.make_spin(-40,50,2," °C")
-        self.in_hum=self.make_spin(0,100,65," %")
-        f1.addRow("외부 온도",self.out_temp)
-        f1.addRow("외부 습도",self.out_hum)
-        f1.addRow("내부 온도 (실측)",self.in_temp)
-        f1.addRow("내부 습도 (실측)",self.in_hum)
-        ll.addLayout(f1)
-        info=QLabel("온습도계로 측정한 값을 입력하세요. 측정 위치와 시점에 따라 결과가 달라질 수 있습니다.")
-        info.setObjectName("mutedLabel"); info.setWordWrap(True); ll.addWidget(info)
-
-        right=QFrame(); right.setObjectName("gearPanel")
-        rl=QVBoxLayout(right); rl.setContentsMargins(16,14,16,14); rl.setSpacing(10)
-        rtitle=QLabel("텐트 및 사용 조건"); rtitle.setObjectName("panelTitle"); rl.addWidget(rtitle)
-        f2=QFormLayout()
-        self.people=QComboBox(); self.people.addItems([str(i) for i in range(1,9)])
-        self.people.setCurrentText("1")
-        self.tent=QComboBox(); self.tent.addItems(["더블월","싱글월"])
-        self.ventilation=QComboBox(); self.ventilation.addItems(["환기 불량","보통","양호"])
-        f2.addRow("사용 인원",self.people)
-        f2.addRow("텐트 형태",self.tent)
-        f2.addRow("환기 정도",self.ventilation)
-        rl.addLayout(f2)
-        note=QLabel("환기 상태는 사용자가 판단한 전체적인 공기 흐름 기준입니다.")
-        note.setObjectName("mutedLabel"); note.setWordWrap(True); rl.addWidget(note)
-        rl.addStretch(1)
-
-        split.addWidget(left); split.addWidget(right); split.setSizes([1,1])
-        outer.addWidget(split,1)
-        bottom=QHBoxLayout(); bottom.addStretch(1)
-        self.run_btn=QPushButton("결로 위험 분석하기"); self.run_btn.setObjectName("primaryButton")
-        self.run_btn.clicked.connect(self.analyze)
-        bottom.addWidget(self.run_btn); outer.addLayout(bottom)
-
-    def make_spin(self,lo,hi,val,suffix):
-        w=VerticalArrowDoubleSpinBox(); w.setRange(lo,hi); w.setDecimals(1); w.setValue(val); w.setSuffix(suffix)
-        return w
-
-    @staticmethod
-    def dew_point(temp, humidity):
-        # Magnus approximation over liquid water; reference calculation only.
-        if humidity <= 0:
-            return None
-        a,b=17.62,243.12
-        gamma=math.log(humidity/100.0)+(a*temp)/(b+temp)
-        return (b*gamma)/(a-gamma)
-
-    def analyze(self):
-        ti=self.in_temp.value(); hi=self.in_hum.value()
-        to=self.out_temp.value(); ho=self.out_hum.value()
-        if hi <= 0 or ho <= 0:
-            QMessageBox.information(self,"습도값 확인","습도는 0%보다 크게 입력해 주세요.")
-            return
-        inside_dp=self.dew_point(ti,hi)
-        outside_dp=self.dew_point(to,ho)
-        people=int(self.people.currentText())
-        vent=self.ventilation.currentText()
-        tent=self.tent.currentText()
-
-        # Transparent heuristic, not a physical prediction of fabric surface temperature.
-        risk=0
-        reasons=[]
-        if inside_dp >= to: risk += 2; reasons.append("내부 이슬점이 외부 기온보다 높음")
-        if hi >= 75: risk += 2; reasons.append("내부 습도가 높음")
-        elif hi >= 60: risk += 1; reasons.append("내부 습도가 다소 높음")
-        if people >= 2: risk += min(2, people-1); reasons.append(f"사용 인원 {people}명에 따른 수증기 발생")
-        if tent=="싱글월": risk += 1; reasons.append("싱글월 텐트 구조")
-        if vent=="환기 불량": risk += 2; reasons.append("환기 불량")
-        elif vent=="보통": risk += 1; reasons.append("환기 상태 보통")
-        if risk >= 5: level="높음"
-        elif risk >= 3: level="중간"
-        else: level="낮음"
-        if not reasons: reasons=["입력 조건에서 상대적으로 큰 위험 요인이 적음"]
-
-        dlg=QDialog(self); dlg.setWindowTitle("결로 분석 결과"); dlg.setMinimumWidth(540)
-        lay=QVBoxLayout(dlg)
-        tag=QLabel("CONDENSATION CHECK"); tag.setObjectName("eyebrow")
-        heading=QLabel(f"결로 위험도: {level}"); heading.setObjectName("detailTitle")
-        summary=QLabel("입력한 조건을 바탕으로 한 참고 판정입니다. 실제 결로 발생 여부를 확정하지 않습니다.")
-        summary.setObjectName("moduleDesc"); summary.setWordWrap(True)
-        values=QLabel(
-            f"내부 이슬점: {inside_dp:.1f} °C\n"
-            f"외부 이슬점: {outside_dp:.1f} °C\n"
-            f"내부 측정값: {ti:.1f} °C / {hi:.0f}%\n"
-            f"외부 측정값: {to:.1f} °C / {ho:.0f}%\n"
-            f"텐트: {tent} · 인원: {people}명 · 환기: {vent}"
-        )
-        values.setObjectName("detailValue")
-        reason_title=QLabel("위험 요인"); reason_title.setObjectName("panelTitle")
-        reason_text=QLabel(" · ".join(reasons)); reason_text.setWordWrap(True)
-        tips=[]
-        if vent!="양호": tips.append("가능한 범위에서 환기구를 열어 공기 흐름을 확보하세요.")
-        tips.append("젖은 의류와 장비는 침실 공간과 분리하세요.")
-        tips.append("텐트 내벽에 맺힌 물기는 침낭과 장비에 닿지 않도록 닦아내세요.")
-        if people>=2: tips.append("인원이 많을수록 수증기 발생이 늘 수 있으니 환기에 더 신경 쓰세요.")
-        tips_title=QLabel("결로 예방 팁"); tips_title.setObjectName("panelTitle")
-        tips_text=QLabel(" · ".join(tips)); tips_text.setWordWrap(True)
-        limitation=QLabel(
-            "참고: 이슬점은 Magnus 근사식으로 계산했습니다. 텐트 원단의 실제 표면 온도, "
-            "열교, 공기 흐름, 원단 코팅과 외부 복사냉각은 계산하지 않으므로 이 결과는 "
-            "결로 발생을 보장하거나 배제하지 않습니다."
-        )
-        limitation.setObjectName("mutedLabel"); limitation.setWordWrap(True)
-        close=QPushButton("닫기"); close.clicked.connect(dlg.accept)
-        lay.addWidget(tag); lay.addWidget(heading); lay.addWidget(summary)
-        lay.addWidget(values); lay.addWidget(reason_title); lay.addWidget(reason_text)
-        lay.addWidget(tips_title); lay.addWidget(tips_text); lay.addWidget(limitation); lay.addWidget(close)
-        dlg.exec()
-
-
-
-class WeatherCrosscheck(QWidget):
-    """Hourly triple-check comparison across ECMWF, NOAA and DWD forecast models."""
-    LOCATIONS = [
-        ("선자령",37.721,128.735,1157,"백패킹 야영지"),
-        ("육백마지기",37.458,128.469,1200,"백패킹 야영지"),
-        ("굴업도",37.190,125.980,50,"백패킹 야영지"),
-        ("비양도",33.405,126.230,100,"백패킹 야영지"),
-        ("황매산",35.483,127.975,1100,"백패킹 야영지"),
-        ("민주지산",36.050,127.850,1241,"백패킹 야영지"),
-        ("태백산",37.096,128.915,1567,"백패킹 야영지"),
-        ("대관령",37.677,128.718,832,"백패킹 야영지"),
-        ("명지산",37.941,127.494,1267,"백패킹 야영지"),
-        ("한라산 어리목",33.393,126.496,970,"백패킹 야영지"),
-        ("난지캠핑장",37.571,126.876,20,"캠핑장"),
-        ("노을캠핑장",37.572,126.874,80,"캠핑장"),
-        ("중랑캠핑숲",37.606,127.109,40,"캠핑장"),
-        ("자라섬 캠핑장",37.819,127.522,60,"캠핑장"),
-        ("연곡해변 캠핑장",37.864,128.850,10,"캠핑장"),
-        ("망상오토캠핑장",37.590,129.090,10,"캠핑장"),
-        ("학암포 오토캠핑장",36.899,126.190,10,"캠핑장"),
-        ("대천해수욕장 캠핑장",36.310,126.510,10,"캠핑장"),
-        ("월악산 닷돈재 야영장",36.850,128.090,300,"캠핑장"),
-        ("지리산 달궁 야영장",35.350,127.570,600,"캠핑장"),
-    ]
-    MODELS = [
-        ("ECMWF IFS", "ecmwf_ifs025"),
-        ("NOAA GFS", "gfs_seamless"),
-        ("DWD ICON", "icon_seamless"),
-    ]
-
-    def __init__(self, save_path=None, parent=None):
-        super().__init__(parent)
-        self.save_path = Path(save_path) if save_path else None
-        self.favorites = set()
-        self.worker = None
-        self.load_favorites()
-        outer=QVBoxLayout(self); outer.setContentsMargins(26,26,28,24); outer.setSpacing(10)
-        head=QHBoxLayout()
-        titles=QVBoxLayout()
-        eyebrow=QLabel("LAID-BACK CHECKER  /  MODULE"); eyebrow.setObjectName("eyebrow")
-        title=QLabel("WEATHER CROSSCHECK"); title.setObjectName("moduleTitle")
-        desc=QLabel("선택한 장소의 시간별 수치예보 모델을 비교합니다.")
-        desc.setObjectName("moduleDesc")
-        titles.addWidget(eyebrow); titles.addWidget(title); titles.addWidget(desc)
-        head.addLayout(titles); head.addStretch(1)
-        outer.addLayout(head)
-
-        controls = QFrame()
-        controls.setObjectName("gearPanel")
-        control_layout = QVBoxLayout(controls)
-        control_layout.setContentsMargins(14, 12, 14, 12)
-        control_layout.setSpacing(9)
-
-        self.place = QComboBox()
-        for name, lat, lon, alt, kind in self.LOCATIONS:
-            self.place.addItem(f"{name} · {kind}", (name, lat, lon, alt, kind))
-        self.place.setMinimumWidth(180)
-        self.date_pick = WholeFieldDateEdit()
-        self.date_pick.setDisplayFormat("yyyy-MM-dd")
-        today = QDate.currentDate()
-        self.date_pick.setDate(today)
-        self.date_pick.setMinimumDate(today)
-        self.date_pick.setMaximumDate(today.addDays(15))
-        self.date_pick.setToolTip("오늘부터 15일 이내의 예보 날짜를 선택할 수 있습니다.")
-        self.date_pick.setMinimumWidth(126)
-        self.fav = QPushButton("☆ 즐겨찾기")
-        self.fav.setObjectName("secondaryButton")
-
-        self.model_pick = QComboBox()
-        self.model_pick.addItem("유럽 · ECMWF", "ECMWF IFS")
-        self.model_pick.addItem("미국 · NOAA", "NOAA GFS")
-        self.model_pick.addItem("독일 · DWD", "DWD ICON")
-        self.model_pick.setMinimumWidth(150)
-        self.model_pick.setToolTip("기본 예보 화면에 표시할 모델을 선택합니다.")
-        self.model_pick.currentIndexChanged.connect(self.render_cached_forecast)
-
-        self.triple_btn = QPushButton("트리플 체킹")
-        self.triple_btn.setObjectName("secondaryButton")
-        self.triple_btn.setCheckable(True)
-        self.triple_btn.setToolTip("불러온 3개 모델 자료를 간소 비교 화면으로 전환합니다. 추가 API를 호출하지 않습니다.")
-        self.triple_mode = False
-        self.cached_results = None
-        self.cached_indexes = None
-        self.cached_times = None
-        self.cached_requested_name = ""
-        self.cached_start = None
-        self.cached_end = None
-        self.triple_btn.toggled.connect(self.set_triple_mode)
-        self.fetch = QPushButton("예보 불러오기")
-        self.fetch.setObjectName("primaryButton")
-        self.fetch.clicked.connect(self.load_forecast)
-
-        row1 = QHBoxLayout()
-        row1.setSpacing(8)
-        row1.addWidget(QLabel("장소"))
-        row1.addWidget(self.place, 1)
-        row1.addWidget(QLabel("날짜"))
-        row1.addWidget(self.date_pick)
-        row1.addWidget(self.fav)
-        control_layout.addLayout(row1)
-
-        row2 = QHBoxLayout()
-        row2.setSpacing(8)
-        row2.addWidget(QLabel("표시 모델"))
-        row2.addWidget(self.model_pick)
-        row2.addWidget(self.triple_btn)
-        row2.addStretch(1)
-        row2.addWidget(self.fetch)
-        control_layout.addLayout(row2)
-        outer.addWidget(controls)
-
-        self.status=QLabel("장소를 선택하고 예보 불러오기를 눌러주세요.")
-        self.status.setObjectName("mutedLabel"); outer.addWidget(self.status)
-        self.table=QTableWidget(0,9)
-        self.table.setHorizontalHeaderLabels(["시간","날씨","기온","풍속","돌풍","강수확률","강수량","습도","적설"])
-        header_view = self.table.horizontalHeader()
-        header_view.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        header_view.setDefaultSectionSize(112)
-        header_view.setMinimumSectionSize(96)
-        header_view.setStretchLastSection(False)
-        self.table.setColumnWidth(0, 132)
-        self.table.setColumnWidth(1, 124)
-        self.table.verticalHeader().setDefaultSectionSize(38)
-        self.table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
-        self.table.setVerticalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
-        self.table.setAlternatingRowColors(True)
-        self.table.setWordWrap(False)
-        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.table.setTextElideMode(Qt.TextElideMode.ElideNone)
-        self.table.setObjectName("weatherTable")
-        self.table.setStyleSheet("QTableWidget#weatherTable { gridline-color: #343b34; } QHeaderView::section { padding: 7px 5px; font-size: 10px; font-weight: 600; } QTableWidget::item { padding: 4px 5px; }")
-        outer.addWidget(self.table,1)
-
-        self.source=QLabel("자료 출처: Open-Meteo · ECMWF / NOAA / DWD 모델별 자료. CC BY 4.0.")
-        self.source.setObjectName("mutedLabel"); outer.addWidget(self.source)
-        self.place.currentIndexChanged.connect(self.update_favorite_button)
-        self.fav.clicked.connect(self.toggle_favorite)
-        self.update_favorite_button()
-
-    def set_triple_mode(self, enabled):
-        # View-only toggle: never starts a worker or makes a network request.
-        if enabled and (not self.cached_results or not self.cached_times):
-            self.triple_btn.blockSignals(True)
-            self.triple_btn.setChecked(False)
-            self.triple_btn.blockSignals(False)
-            self.status.setText("먼저 '예보 불러오기'를 눌러 3개 모델의 자료를 받아주세요.")
-            return
-        self.triple_mode = bool(enabled)
-        self.triple_btn.setText("기본 보기" if self.triple_mode else "트리플 체킹")
-        self.model_pick.setEnabled(not self.triple_mode)
-        self.render_cached_forecast()
-
-    def load_favorites(self):
-        if not self.save_path:
-            return
-        try:
-            data=json.loads(self.save_path.read_text(encoding="utf-8")) if self.save_path.exists() else {}
-            favorites=data.get("weather_favorites", []) if isinstance(data,dict) else []
-            self.favorites={x for x in favorites if isinstance(x,str)} if isinstance(favorites,list) else set()
-        except Exception:
-            self.favorites=set()
-
-    def save_favorites(self):
-        if not self.save_path:
-            return
-        data={}
-        try:
-            if self.save_path.exists(): data=json.loads(self.save_path.read_text(encoding="utf-8"))
-        except Exception: data={}
-        if not isinstance(data, dict):
-            data={}
-        data["weather_favorites"]=sorted(self.favorites)
-        self.save_path.parent.mkdir(parents=True,exist_ok=True)
-        temp_path=self.save_path.with_suffix(self.save_path.suffix + ".tmp")
-        temp_path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
-        temp_path.replace(self.save_path)
-
-    def update_favorite_button(self):
-        if not hasattr(self,"fav") or not self.place.currentData(): return
-        name=self.place.currentData()[0]
-        self.fav.setText("★ 즐겨찾기 해제" if name in self.favorites else "☆ 즐겨찾기 추가")
-
-    def toggle_favorite(self):
-        name=self.place.currentData()[0]
-        if name in self.favorites: self.favorites.remove(name)
-        else: self.favorites.add(name)
-        self.save_favorites()
-        self.update_favorite_button()
-
-    def load_forecast(self):
-        if self.triple_btn.isChecked():
-            self.triple_btn.setChecked(False)
-        self._start_forecast()
-
-    def _start_forecast(self):
-        from PySide6.QtCore import QThread, Signal
-        from urllib.parse import urlencode
-        import urllib.request, json as _json
-        loc=self.place.currentData()
-        name,lat,lon,alt,kind=loc
-        selected_date=self.date_pick.date().toString("yyyy-MM-dd")
-        if self.worker is not None and self.worker.isRunning():
-            return
-        self.fetch.setEnabled(False)
-        self.status.setText(f"{name} 예보를 가져오는 중…")
-        class Worker(QThread):
-            done=Signal(object, str, str, str)
-            def run(worker_self):
-                result={}
-                errors=[]
-                for label,model in self.MODELS:
-                    params={
-                        "latitude":lat,"longitude":lon,"elevation":alt,
-                        "hourly":"temperature_2m,wind_speed_10m,wind_gusts_10m,precipitation_probability,precipitation,relative_humidity_2m,snowfall,weather_code",
-                        "forecast_days":16,"timezone":"Asia/Seoul","wind_speed_unit":"ms",
-                        "models":model
-                    }
-                    url="https://api.open-meteo.com/v1/forecast?"+urlencode(params)
-                    try:
-                        req=urllib.request.Request(url,headers={"User-Agent":"Laid-back-Checker/0.1"})
-                        with urllib.request.urlopen(req,timeout=25) as resp:
-                            result[label]=_json.loads(resp.read().decode("utf-8"))
-                    except Exception as e:
-                        errors.append(f"{label}: {e}")
-                worker_self.done.emit(result,"; ".join(errors),name,selected_date)
-        self.worker=Worker(self)
-        self.worker.done.connect(self.show_forecast)
-        self.worker.start()
-
-    def show_forecast(self, results, errors, requested_name, selected_date):
-        self.fetch.setEnabled(True)
-        if not results:
-            self.status.setText("예보를 가져오지 못했습니다. 인터넷 연결을 확인해 주세요. " + errors)
-            return
-        model_indexes, valid_results = {}, {}
-        for model, data in results.items():
-            if not isinstance(data, dict):
-                continue
-            hourly = data.get("hourly")
-            if not isinstance(hourly, dict) or not isinstance(hourly.get("time"), list):
-                continue
-            valid_results[model] = data
-            model_indexes[model] = {stamp: i for i, stamp in enumerate(hourly["time"]) if isinstance(stamp, str)}
-        if not valid_results:
-            self.status.setText("모델 응답 형식이 올바르지 않습니다. " + errors)
-            return
-        from datetime import datetime, timedelta
-        start = datetime.fromisoformat(selected_date).replace(hour=4, minute=0, second=0, microsecond=0)
-        end = start + timedelta(days=1)
-        stamps = sorted({stamp for lookup in model_indexes.values() for stamp in lookup
-                         if start <= datetime.fromisoformat(stamp) < end})
-        if not stamps:
-            self.status.setText("요청한 시간 범위의 예보 데이터가 없습니다.")
-            return
-        self.cached_results, self.cached_indexes, self.cached_times = valid_results, model_indexes, stamps
-        self.cached_requested_name, self.cached_start, self.cached_end = requested_name, start, end
-        self.render_cached_forecast()
-
-    def _weather_summary(self, stamp, models=None):
-        """Return a compact icon/label from the selected model(s)."""
-        model_categories = []
-        models = list(models) if models is not None else list(self.cached_results or {})
-        priority = {"맑음": 0, "흐림": 1, "비": 2, "눈": 3, "천둥": 4}
-        icons = {"맑음": "☀", "흐림": "☁", "비": "☂", "눈": "❄", "천둥": "⚡"}
-        snow_codes = {71, 73, 75, 77, 85, 86}
-        rain_codes = {51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82}
-        thunder_codes = {95, 96, 97, 99}
-
-        for model in models:
-            data = self.cached_results.get(model, {})
-            hourly = data.get("hourly", {})
-            idx = self.cached_indexes.get(model, {}).get(stamp)
-            if idx is None:
-                continue
-
-            def value(key):
-                values = hourly.get(key, [])
-                return values[idx] if isinstance(values, list) and idx < len(values) else None
-
-            code = value("weather_code")
-            snow = value("snowfall")
-            amount = value("precipitation")
-            probability = value("precipitation_probability")
-            category = None
-
-            if isinstance(code, (int, float)):
-                code = int(code)
-                if code in thunder_codes:
-                    category = "천둥"
-                elif code in snow_codes or (isinstance(snow, (int, float)) and snow > 0):
-                    category = "눈"
-                elif code in rain_codes:
-                    category = "비"
-                elif code in (0, 1):
-                    category = "맑음"
-                elif code in (2, 3, 45, 48):
-                    category = "흐림"
-
-            if category is None:
-                if isinstance(snow, (int, float)) and snow > 0:
-                    category = "눈"
-                elif isinstance(amount, (int, float)) and amount > 0:
-                    category = "비"
-                elif isinstance(probability, (int, float)) and probability >= 60:
-                    category = "비"
-            if category:
-                model_categories.append(category)
-
-        if not model_categories:
-            category = "흐림"
-        else:
-            counts = {}
-            for category_item in model_categories:
-                counts[category_item] = counts.get(category_item, 0) + 1
-            category = max(counts, key=lambda name: (counts[name], priority.get(name, 0)))
-        return f"{icons[category]} {category}"
-
-    def render_cached_forecast(self, *_):
-        if not self.cached_results or not self.cached_times:
-            return
-
-        from datetime import datetime
-
-        results = self.cached_results
-        indexes = self.cached_indexes
-        stamps = self.cached_times
-        model_order = ["ECMWF IFS", "NOAA GFS", "DWD ICON"]
-        available_models = [model for model in model_order if model in results]
-        model_labels = {"ECMWF IFS": "ECMWF", "NOAA GFS": "NOAA", "DWD ICON": "DWD"}
-        fields = [
-            ("temperature_2m", "기온", "°C"),
-            ("wind_speed_10m", "풍속", "m/s"),
-            ("wind_gusts_10m", "돌풍", "m/s"),
-            ("precipitation_probability", "강수확률", "%"),
-            ("precipitation", "강수량", "mm"),
-            ("relative_humidity_2m", "습도", "%"),
-            ("snowfall", "적설", "cm"),
-        ]
-
-        if self.triple_mode:
-            models = available_models
-        else:
-            selected = self.model_pick.currentData()
-            if selected not in available_models:
-                selected = available_models[0]
-                idx = self.model_pick.findData(selected)
-                if idx >= 0:
-                    self.model_pick.blockSignals(True)
-                    self.model_pick.setCurrentIndex(idx)
-                    self.model_pick.blockSignals(False)
-            models = [selected]
-
-        headers = ["시간", "날씨"] + [f"{label} ({unit})" for _, label, unit in fields]
-        self.table.setUpdatesEnabled(False)
-        self.table.clearContents()
-        self.table.setColumnCount(len(headers))
-        self.table.setHorizontalHeaderLabels(headers)
-        self.table.setRowCount(len(stamps))
-
-        for row, stamp in enumerate(stamps):
-            dt = datetime.fromisoformat(stamp)
-            self.table.setItem(row, 0, QTableWidgetItem(dt.strftime("%m/%d  %H:%M")))
-            weather_item = QTableWidgetItem(self._weather_summary(stamp, models))
-            weather_item.setToolTip("선택된 모델" if not self.triple_mode else "유럽·미국·독일 모델의 날씨 코드를 종합한 참고 표시입니다.")
-            self.table.setItem(row, 1, weather_item)
-
-            for col, (key, label, unit) in enumerate(fields, start=2):
-                values_for_models = []
-                for model in models:
-                    hourly = results.get(model, {}).get("hourly", {})
-                    idx = indexes.get(model, {}).get(stamp)
-                    values = hourly.get(key, [])
-                    value = values[idx] if isinstance(values, list) and idx is not None and idx < len(values) else None
-                    values_for_models.append((model, value))
-
-                if self.triple_mode:
-                    lines = []
-                    tips = []
-                    for model, value in values_for_models:
-                        short = model_labels.get(model, model)
-                        if isinstance(value, (int, float)):
-                            rendered = f"{value:.2f}" if key == "precipitation" else f"{value:.1f}"
-                            lines.append(f"{short}  {rendered}")
-                            tips.append(f"{model}: {rendered} {unit}")
-                        else:
-                            lines.append(f"{short}  —")
-                            tips.append(f"{model}: 자료 없음")
-                    item = QTableWidgetItem("\n".join(lines))
-                    item.setToolTip("\n".join(tips))
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                else:
-                    model, value = values_for_models[0]
-                    if isinstance(value, (int, float)):
-                        rendered = f"{value:.2f}" if key == "precipitation" else f"{value:.1f}"
-                        text = rendered
-                        tip = f"{model}: {rendered} {unit}"
-                    else:
-                        text = "—"
-                        tip = f"{model}: 자료 없음"
-                    item = QTableWidgetItem(text)
-                    item.setToolTip(tip)
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                self.table.setItem(row, col, item)
-
-            self.table.setRowHeight(row, 82 if self.triple_mode else 46)
-
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        header.setMinimumSectionSize(108)
-        header.setDefaultSectionSize(138 if self.triple_mode else 128)
-        header.setStretchLastSection(False)
-        self.table.setColumnWidth(0, 132)
-        self.table.setColumnWidth(1, 124)
-        for col in range(2, len(headers)):
-            self.table.setColumnWidth(col, 154 if self.triple_mode else 146)
-
-        self.table.verticalHeader().setVisible(False)
-        self.table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
-        self.table.setVerticalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
-        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.table.setWordWrap(self.triple_mode)
-        self.table.setTextElideMode(Qt.TextElideMode.ElideNone)
-        self.table.setAlternatingRowColors(True)
-        self.table.setShowGrid(False)
-        self.table.setStyleSheet("""
-            QTableWidget#weatherTable {
-                background:#1b211c; color:#e5e8de; border:1px solid #354036;
-                border-radius:12px; gridline-color:transparent;
-                selection-background-color:#394a38; font-size:12px;
-            }
-            QHeaderView::section {
-                background:#283229; color:#bfc9b8; padding:12px 8px;
-                border:0; border-bottom:1px solid #455044;
-                font-size:12px; font-weight:600;
-            }
-            QTableWidget::item { padding:8px 7px; border-bottom:1px solid #303a31; }
-        """)
-        self.table.setUpdatesEnabled(True)
-
-        models_text = "3개 모델 트리플 체킹" if self.triple_mode else f"{model_labels.get(models[0], models[0])} 단일 모델"
-        self.status.setText(
-            f"{self.cached_requested_name} · {models_text} · "
-            f"{self.cached_start:%Y-%m-%d} 04:00 ~ {self.cached_end:%m-%d} 04:00"
-        )
-        if self.triple_mode:
-            self.source.setText(
-                "각 수치 칸에 유럽 ECMWF · 미국 NOAA · 독일 DWD 순서로 표시합니다. "
-                "이미 불러온 응답만 사용하며 트리플 체킹 전환 시 추가 API를 호출하지 않습니다. · Open-Meteo · CC BY 4.0"
-            )
-        else:
-            self.source.setText(
-                f"현재 표시: {model_labels.get(models[0], models[0])} 단일 모델. "
-                "트리플 체킹을 누르면 불러온 세 모델을 추가 API 없이 비교합니다. · Open-Meteo · CC BY 4.0"
-            )
 
 
 class RestrictionMap(QWidget):
@@ -2651,7 +2745,7 @@ class RestrictionMap(QWidget):
         eyebrow.setObjectName("eyebrow")
         title = QLabel("야영 제한 지도")
         title.setObjectName("moduleTitle")
-        desc = QLabel("오프라인 지도에 개인 메모를 표시합니다.")
+        desc = QLabel("행정구역 벡터 경계 오프라인 지도 · 400% 확대와 자유 이동을 지원합니다.")
         desc.setObjectName("moduleDesc")
         outer.addWidget(eyebrow)
         outer.addWidget(title)
@@ -2680,11 +2774,30 @@ class RestrictionMap(QWidget):
         toolbar.addWidget(self.erase_btn)
         toolbar.addWidget(self.clear_btn)
         toolbar.addStretch(1)
+        self.zoom_out_btn = QPushButton("−")
+        self.zoom_out_btn.setToolTip("축소")
+        self.zoom_in_btn = QPushButton("+")
+        self.zoom_in_btn.setToolTip("확대")
+        self.zoom_reset_btn = QPushButton("초기화")
+        self.zoom_label = QLabel("100%")
+        self.zoom_out_btn.clicked.connect(lambda: self.map_view.zoom_by(1 / 1.25))
+        self.zoom_in_btn.clicked.connect(lambda: self.map_view.zoom_by(1.25))
+        self.zoom_reset_btn.clicked.connect(self.map_view.reset_view)
+        for button in (self.zoom_out_btn, self.zoom_in_btn, self.zoom_reset_btn):
+            button.setObjectName("secondaryButton")
+        toolbar.addWidget(self.zoom_out_btn)
+        toolbar.addWidget(self.zoom_label)
+        toolbar.addWidget(self.zoom_in_btn)
+        toolbar.addWidget(self.zoom_reset_btn)
         map_column.addLayout(toolbar)
 
         self.map_view = KoreaMapCanvas()
         self.map_view.toolChanged.connect(self.update_tool_buttons)
+        self.map_view.zoomChanged.connect(lambda value: self.zoom_label.setText(f"{value:.0f}%"))
         map_column.addWidget(self.map_view, 1)
+        map_help = QLabel("마우스 휠·+/− 확대(최대 400%), 더블클릭 확대, 0 초기화 · 우클릭/가운데 버튼 드래그 이동 · 왼쪽 드래그 색칠")
+        map_help.setObjectName("mutedLabel")
+        map_column.addWidget(map_help)
         body.addLayout(map_column, 1)
 
         side = QFrame()
@@ -2787,17 +2900,20 @@ class RestrictionMap(QWidget):
 
 
 class KoreaMapCanvas(QWidget):
-    """Static raster map plus a separate user-annotation overlay."""
+    """Zoomable offline map with source-space annotation overlay for low-cost redraws."""
     toolChanged = Signal(str)
+    zoomChanged = Signal(float)
     OVERLAY_OPACITY = 0.54
+    MIN_ZOOM = 1.0
+    MAX_ZOOM = 4.0
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumSize(360, 380)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.setMouseTracking(False)
-        self.setAttribute(Qt.WidgetAttribute.WA_Hover, False)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
 
         self.tool = "paint"
@@ -2805,10 +2921,19 @@ class KoreaMapCanvas(QWidget):
         self.strokes = []
         self.active_stroke = None
         self.base_cache = QPixmap()
-        self.overlay = QImage()
         self._cache_size = None
-        # Load through QImage and normalize to true-colour formats. Some Windows/Qt
-        # builds fail to display indexed-palette PNGs through QPixmap directly.
+        self.zoom = 1.0
+        self.pan_dx = 0.0
+        self.pan_dy = 0.0
+        self._panning = False
+        self._pan_button = None
+        self._pan_start = QPointF()
+        self._pan_origin = (0.0, 0.0)
+        self._zoom_rebuild_timer = QTimer(self)
+        self._zoom_rebuild_timer.setSingleShot(True)
+        self._zoom_rebuild_timer.setInterval(60)
+        self._zoom_rebuild_timer.timeout.connect(self._refresh_base)
+
         base_image = QImage(str(resource_path("assets/korea_map_base.png")))
         mask_image = QImage(str(resource_path("assets/korea_map_mask.png")))
         self.map_source = (
@@ -2816,11 +2941,41 @@ class KoreaMapCanvas(QWidget):
             if not base_image.isNull() else QPixmap()
         )
         self.mask_source = (
-            QPixmap.fromImage(mask_image.convertToFormat(QImage.Format.Format_ARGB32))
-            if not mask_image.isNull() else QPixmap()
+            mask_image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+            if not mask_image.isNull() else QImage()
         )
         self.map_load_ok = not self.map_source.isNull()
-        self.mask_cache = QImage()
+        self.vector_paths = []
+        self.vector_map_ok = False
+        try:
+            # Build vector paths once from the bundled, simplified SGIS dataset.
+            # They replace blurry raster boundaries after zooming, while strokes
+            # continue to use normalized source coordinates for stable persistence.
+            raw = zlib.decompress(base64.b64decode(korea_map_data.DATA_B64))
+            features = json.loads(raw.decode("utf-8")).get("f", [])
+            for feature in features:
+                path = QPainterPath()
+                path.setFillRule(Qt.FillRule.OddEvenFill)
+                for polygon in feature.get("p", []):
+                    for ring in polygon:
+                        if len(ring) < 3:
+                            continue
+                        x0, y0 = ring[0]
+                        path.moveTo(float(x0), float(y0))
+                        for x, y in ring[1:]:
+                            path.lineTo(float(x), float(y))
+                        path.closeSubpath()
+                if not path.isEmpty():
+                    self.vector_paths.append(path)
+            self.vector_map_ok = bool(self.vector_paths)
+        except (ValueError, TypeError, KeyError, zlib.error, json.JSONDecodeError):
+            self.vector_paths = []
+            self.vector_map_ok = False
+
+        source_size = self.map_source.size() if self.map_load_ok else QSize(1, 1)
+        self.overlay = QImage(source_size, QImage.Format.Format_ARGB32_Premultiplied)
+        self.overlay.fill(Qt.GlobalColor.transparent)
+        self.mask_cache = self.mask_source
 
         app_dir = Path(QStandardPaths.writableLocation(
             QStandardPaths.StandardLocation.AppLocalDataLocation
@@ -2828,13 +2983,13 @@ class KoreaMapCanvas(QWidget):
         app_dir.mkdir(parents=True, exist_ok=True)
         self.stroke_path = app_dir / "map_paint.json"
         self.load_strokes()
+        self.rebuild_overlay()
 
     def set_tool(self, tool):
         self.tool = "erase" if tool == "erase" else "paint"
-        self.setCursor(
-            Qt.CursorShape.PointingHandCursor if self.tool == "erase"
-            else Qt.CursorShape.CrossCursor
-        )
+        if not self._panning:
+            self.setCursor(Qt.CursorShape.PointingHandCursor if self.tool == "erase"
+                           else Qt.CursorShape.CrossCursor)
         self.toolChanged.emit(self.tool)
 
     def load_strokes(self):
@@ -2844,10 +2999,8 @@ class KoreaMapCanvas(QWidget):
                 if isinstance(data, list):
                     self.strokes = [
                         x for x in data
-                        if isinstance(x, dict)
-                        and x.get("mode") in ("paint", "erase")
-                        and isinstance(x.get("points"), list)
-                        and len(x.get("points", [])) > 0
+                        if isinstance(x, dict) and x.get("mode") in ("paint", "erase")
+                        and isinstance(x.get("points"), list) and x.get("points")
                     ]
         except Exception:
             self.strokes = []
@@ -2865,11 +3018,11 @@ class KoreaMapCanvas(QWidget):
     def clear_strokes(self):
         self.strokes = []
         self.active_stroke = None
-        self.ensure_cache(force=True)
+        self.rebuild_overlay()
         self.save_strokes()
         self.update()
 
-    def map_rect(self):
+    def _base_rect(self):
         margin_x, margin_top, margin_bottom = 18, 12, 30
         available_w = max(1, self.width() - margin_x * 2)
         available_h = max(1, self.height() - margin_top - margin_bottom)
@@ -2879,9 +3032,22 @@ class KoreaMapCanvas(QWidget):
         if draw_h > available_h:
             draw_h = available_h
             draw_w = draw_h * ratio
-        ox = (self.width() - draw_w) / 2
-        oy = margin_top + (available_h - draw_h) / 2
-        return ox, oy, draw_w, draw_h
+        return ((self.width() - draw_w) / 2, margin_top + (available_h - draw_h) / 2,
+                draw_w, draw_h, margin_x, margin_top, available_w, available_h)
+
+    def map_rect(self):
+        ox, oy, base_w, base_h, margin_x, margin_top, available_w, available_h = self._base_rect()
+        draw_w, draw_h = base_w * self.zoom, base_h * self.zoom
+        if self.zoom <= 1.000001:
+            self.pan_dx = self.pan_dy = 0.0
+            return ox, oy, draw_w, draw_h
+        left = (self.width() - draw_w) / 2 + self.pan_dx
+        top = margin_top + (available_h - draw_h) / 2 + self.pan_dy
+        left = min(margin_x, max(self.width() - margin_x - draw_w, left))
+        top = min(margin_top, max(margin_top + available_h - draw_h, top))
+        self.pan_dx = left - (self.width() - draw_w) / 2
+        self.pan_dy = top - (margin_top + (available_h - draw_h) / 2)
+        return left, top, draw_w, draw_h
 
     def widget_to_norm(self, point):
         ox, oy, draw_w, draw_h = self.map_rect()
@@ -2891,31 +3057,51 @@ class KoreaMapCanvas(QWidget):
         y = (point.y() - oy) / draw_h
         if x < 0 or x > 1 or y < 0 or y > 1:
             return None
-        return [round(x, 5), round(y, 5)]
+        return [round(x, 6), round(y, 6)]
+
+    def _refresh_base(self):
+        self._cache_size = None
+        self.ensure_cache(force=True)
+        self.update()
+
+    def ensure_cache(self, force=False):
+        current = (self.width(), self.height(), round(self.zoom, 3), round(self.pan_dx, 1), round(self.pan_dy, 1))
+        if force or self._cache_size != current or self.base_cache.isNull():
+            self._cache_size = current
+            self.draw_base_map()
 
     def draw_base_map(self):
         self.base_cache = QPixmap(self.size())
         self.base_cache.fill(QColor("#171d18"))
         painter = QPainter(self.base_cache)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        if not self.map_source.isNull():
+        if self.vector_map_ok and self.zoom > 1.000001:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             ox, oy, draw_w, draw_h = self.map_rect()
-            target = QRectF(ox, oy, draw_w, draw_h)
-            painter.drawPixmap(target, self.map_source, QRectF(self.map_source.rect()))
+            painter.save()
+            painter.translate(ox, oy)
+            painter.scale(draw_w / 100000.0, draw_h / 100000.0)
+            boundary_pen = QPen(QColor("#485248"))
+            boundary_pen.setCosmetic(True)
+            boundary_pen.setWidthF(0.72)
+            painter.setPen(boundary_pen)
+            painter.setBrush(QColor("#899188"))
+            for path in self.vector_paths:
+                painter.drawPath(path)
+            painter.restore()
+        elif not self.map_source.isNull():
+            ox, oy, draw_w, draw_h = self.map_rect()
+            painter.drawPixmap(QRectF(ox, oy, draw_w, draw_h), self.map_source, QRectF(self.map_source.rect()))
         else:
             painter.setPen(QColor("#d7a18c"))
             painter.setFont(QFont("Malgun Gothic", 11))
-            painter.drawText(
-                self.rect(), Qt.AlignmentFlag.AlignCenter,
-                "지도 이미지 파일을 불러오지 못했습니다.\\nassets/korea_map_base.png 위치를 확인하세요."
-            )
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
+                             "지도 이미지 파일을 불러오지 못했습니다.\nassets/korea_map_base.png 위치를 확인하세요.")
         painter.setPen(QColor("#879181"))
         painter.setFont(QFont("Malgun Gothic", 8))
-        painter.drawText(
-            self.rect().adjusted(0, 0, 0, -7),
-            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
-            "국가데이터처 SGIS · 2025년 2분기 시군구 경계"
-        )
+        painter.drawText(self.rect().adjusted(0, 0, 0, -7),
+                         Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
+                         "국가데이터처 SGIS · 2025년 2분기 시군구 경계 · 단순화 데이터")
         painter.end()
 
     def stroke_to_overlay(self, painter, stroke, previous=None, current=None):
@@ -2924,11 +3110,10 @@ class KoreaMapCanvas(QWidget):
             points = [previous, current] if previous is not None else [current]
         if not points:
             return
-        ox, oy, draw_w, draw_h = self.map_rect()
-        width = max(2.0, float(stroke.get("width", 0.018)) * draw_w)
-        # Store strokes as fully opaque shapes. Opacity is applied once at display time,
-        # so overlapping strokes never become darker or more opaque.
-        pen = QPen(QColor(217, 74, 69, 255), width, Qt.PenStyle.SolidLine,
+        source_w = max(1, self.overlay.width())
+        source_h = max(1, self.overlay.height())
+        pen_width = max(2.0, float(stroke.get("width", 0.018)) * source_w)
+        pen = QPen(QColor(217, 74, 69, 255), pen_width, Qt.PenStyle.SolidLine,
                    Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)
         if stroke.get("mode") == "erase":
@@ -2937,25 +3122,11 @@ class KoreaMapCanvas(QWidget):
             painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         if len(points) == 1:
             x, y = points[0]
-            painter.drawPoint(round(ox + x * draw_w), round(oy + y * draw_h))
+            painter.drawPoint(round(x * source_w), round(y * source_h))
         else:
             for first, second in zip(points, points[1:]):
-                painter.drawLine(
-                    round(ox + first[0] * draw_w), round(oy + first[1] * draw_h),
-                    round(ox + second[0] * draw_w), round(oy + second[1] * draw_h)
-                )
-
-    def draw_mask_cache(self):
-        self.mask_cache = QImage(self.size(), QImage.Format.Format_ARGB32_Premultiplied)
-        self.mask_cache.fill(Qt.GlobalColor.transparent)
-        if self.mask_source.isNull():
-            return
-        ox, oy, draw_w, draw_h = self.map_rect()
-        painter = QPainter(self.mask_cache)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        target = QRectF(ox, oy, draw_w, draw_h)
-        painter.drawPixmap(target, self.mask_source, QRectF(self.mask_source.rect()))
-        painter.end()
+                painter.drawLine(round(first[0] * source_w), round(first[1] * source_h),
+                                 round(second[0] * source_w), round(second[1] * source_h))
 
     def apply_land_mask(self, rect=None):
         if self.mask_cache.isNull():
@@ -2968,7 +3139,8 @@ class KoreaMapCanvas(QWidget):
         painter.end()
 
     def rebuild_overlay(self):
-        self.overlay = QImage(self.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        source_size = self.map_source.size() if not self.map_source.isNull() else QSize(1, 1)
+        self.overlay = QImage(source_size, QImage.Format.Format_ARGB32_Premultiplied)
         self.overlay.fill(Qt.GlobalColor.transparent)
         painter = QPainter(self.overlay)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -2977,20 +3149,30 @@ class KoreaMapCanvas(QWidget):
         painter.end()
         self.apply_land_mask()
 
-    def ensure_cache(self, force=False):
-        current = (self.width(), self.height())
-        if force or self._cache_size != current or self.base_cache.isNull():
-            self._cache_size = current
-            self.draw_base_map()
-            self.draw_mask_cache()
-            self.rebuild_overlay()
-
     def paintEvent(self, event):
-        self.ensure_cache()
         painter = QPainter(self)
-        painter.drawPixmap(0, 0, self.base_cache)
-        painter.setOpacity(self.OVERLAY_OPACITY)
-        painter.drawImage(0, 0, self.overlay)
+        if self._panning and not self.map_source.isNull():
+            # Fast nearest-neighbour preview during drag. Do not rebuild the
+            # 117k-vertex vector map on every mouse-move event; redraw it once
+            # after the drag ends.
+            painter.fillRect(self.rect(), QColor("#171d18"))
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+            ox, oy, draw_w, draw_h = self.map_rect()
+            painter.drawPixmap(QRectF(ox, oy, draw_w, draw_h), self.map_source, QRectF(self.map_source.rect()))
+            painter.setPen(QColor("#879181"))
+            painter.setFont(QFont("Malgun Gothic", 8))
+            painter.drawText(
+                self.rect().adjusted(0, 0, 0, -7),
+                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
+                "국가데이터처 SGIS · 빠른 이동 미리보기",
+            )
+        else:
+            self.ensure_cache()
+            painter.drawPixmap(0, 0, self.base_cache)
+        if not self.overlay.isNull():
+            ox, oy, draw_w, draw_h = self.map_rect()
+            painter.setOpacity(self.OVERLAY_OPACITY)
+            painter.drawImage(QRectF(ox, oy, draw_w, draw_h), self.overlay, QRectF(self.overlay.rect()))
         painter.end()
 
     def resizeEvent(self, event):
@@ -2998,67 +3180,150 @@ class KoreaMapCanvas(QWidget):
         super().resizeEvent(event)
         self.ensure_cache(force=True)
 
+    def zoom_at(self, factor, point=None):
+        if self.map_source.isNull():
+            return
+        point = point or QPointF(self.width() / 2, self.height() / 2)
+        old_rect = self.map_rect()
+        ox, oy, old_w, old_h = old_rect
+        nx = min(1.0, max(0.0, (point.x() - ox) / max(1.0, old_w)))
+        ny = min(1.0, max(0.0, (point.y() - oy) / max(1.0, old_h)))
+        new_zoom = min(self.MAX_ZOOM, max(self.MIN_ZOOM, self.zoom * factor))
+        if abs(new_zoom - self.zoom) < 1e-6:
+            return
+        self.zoom = new_zoom
+        base_ox, base_oy, base_w, base_h, margin_x, margin_top, avail_w, avail_h = self._base_rect()
+        new_w, new_h = base_w * new_zoom, base_h * new_zoom
+        desired_left = point.x() - nx * new_w
+        desired_top = point.y() - ny * new_h
+        centered_left = (self.width() - new_w) / 2
+        centered_top = margin_top + (avail_h - new_h) / 2
+        self.pan_dx = desired_left - centered_left
+        self.pan_dy = desired_top - centered_top
+        self.map_rect()  # clamps pan to avoid exposing areas outside the map frame
+        self._zoom_rebuild_timer.start()
+        self.zoomChanged.emit(self.zoom * 100.0)
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
+
+    def zoom_by(self, factor):
+        self.zoom_at(float(factor), QPointF(self.width() / 2, self.height() / 2))
+
+    def reset_view(self):
+        self.zoom = 1.0
+        self.pan_dx = self.pan_dy = 0.0
+        self._zoom_rebuild_timer.stop()
+        self._refresh_base()
+        self.zoomChanged.emit(100.0)
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y()
+        if delta:
+            self.zoom_at(1.18 if delta > 0 else 1 / 1.18, event.position())
+            event.accept()
+            return
+        super().wheelEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.zoom_at(1.4, event.position())
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
+            self.zoom_by(1.25)
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Minus:
+            self.zoom_by(1 / 1.25)
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_0:
+            self.reset_view()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     def mousePressEvent(self, event):
+        if event.button() in (Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton):
+            self._panning = True
+            self._pan_button = event.button()
+            self._pan_start = event.position()
+            self._pan_origin = (self.pan_dx, self.pan_dy)
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             pos = self.widget_to_norm(event.position())
             if pos is not None:
-                self.ensure_cache()
+                ox, oy, draw_w, draw_h = self.map_rect()
                 self.active_stroke = {
                     "mode": self.tool,
-                    "width": round(self.brush_px / max(1, self.map_rect()[2]), 6),
+                    "width": round(self.brush_px / max(1.0, draw_w), 6),
                     "points": [pos],
                 }
                 painter = QPainter(self.overlay)
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing)
                 self.stroke_to_overlay(painter, self.active_stroke)
                 painter.end()
-                radius = max(4, self.brush_px // 2 + 3)
-                ox, oy, draw_w, draw_h = self.map_rect()
-                rect = QRectF(
-                    pos[0] * draw_w + ox - radius,
-                    pos[1] * draw_h + oy - radius,
-                    radius * 2,
-                    radius * 2
-                ).toAlignedRect()
+                radius = max(2, int(self.active_stroke["width"] * self.overlay.width() * 0.6 + 3))
+                rect = QRectF(pos[0] * self.overlay.width() - radius,
+                              pos[1] * self.overlay.height() - radius,
+                              radius * 2, radius * 2).toAlignedRect()
                 self.apply_land_mask(rect)
-                self.update(rect)
+                self.update()
                 event.accept()
                 return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self._panning:
+            delta = event.position() - self._pan_start
+            self.pan_dx = self._pan_origin[0] + delta.x()
+            self.pan_dy = self._pan_origin[1] + delta.y()
+            self.map_rect()
+            self._zoom_rebuild_timer.start()
+            self.update()
+            event.accept()
+            return
         if self.active_stroke and (event.buttons() & Qt.MouseButton.LeftButton):
             pos = self.widget_to_norm(event.position())
             if pos is not None:
                 previous = self.active_stroke["points"][-1]
-                ox, oy, draw_w, draw_h = self.map_rect()
-                # Skip sub-pixel samples to keep event work and saved JSON compact.
-                dx = (pos[0] - previous[0]) * draw_w
-                dy = (pos[1] - previous[1]) * draw_h
-                if dx * dx + dy * dy < 4.0:
+                dx = (pos[0] - previous[0]) * self.overlay.width()
+                dy = (pos[1] - previous[1]) * self.overlay.height()
+                if dx * dx + dy * dy < 3.0:
                     event.accept()
                     return
                 self.active_stroke["points"].append(pos)
                 painter = QPainter(self.overlay)
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-                self.stroke_to_overlay(
-                    painter, self.active_stroke, previous=previous, current=pos
-                )
+                self.stroke_to_overlay(painter, self.active_stroke, previous=previous, current=pos)
                 painter.end()
-                radius = max(4, self.brush_px // 2 + 3)
+                radius = max(2, int(self.active_stroke["width"] * self.overlay.width() * 0.6 + 3))
                 rect = QRectF(
-                    min(previous[0], pos[0]) * draw_w + ox - radius,
-                    min(previous[1], pos[1]) * draw_h + oy - radius,
-                    abs(previous[0] - pos[0]) * draw_w + radius * 2,
-                    abs(previous[1] - pos[1]) * draw_h + radius * 2
+                    min(previous[0], pos[0]) * self.overlay.width() - radius,
+                    min(previous[1], pos[1]) * self.overlay.height() - radius,
+                    abs(previous[0] - pos[0]) * self.overlay.width() + radius * 2,
+                    abs(previous[1] - pos[1]) * self.overlay.height() + radius * 2,
                 ).toAlignedRect()
                 self.apply_land_mask(rect)
-                self.update(rect)
+                self.update()
                 event.accept()
                 return
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        if self._panning and event.button() == self._pan_button:
+            self._panning = False
+            self._pan_button = None
+            self.setCursor(Qt.CursorShape.PointingHandCursor if self.tool == "erase"
+                           else Qt.CursorShape.CrossCursor)
+            self._refresh_base()
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton and self.active_stroke:
             self.strokes.append(self.active_stroke)
             self.active_stroke = None
@@ -3067,7 +3332,6 @@ class KoreaMapCanvas(QWidget):
             event.accept()
             return
         super().mouseReleaseEvent(event)
-
 
 
 
@@ -3535,7 +3799,7 @@ class MainWindow(QMainWindow):
         side_layout.addWidget(self.settings_button)
         side_layout.addSpacing(10)
 
-        version = QLabel("v0.1.3")
+        version = QLabel(VERSION)
         version.setObjectName("sideVersion")
         version.setAlignment(Qt.AlignmentFlag.AlignCenter)
         side_layout.addWidget(version)
@@ -3559,12 +3823,11 @@ class MainWindow(QMainWindow):
             1: lambda: WeatherCrosscheck(self.save_path),
             2: lambda: GearManager(self.save_path),
             3: lambda: ColdSimulator(self.save_path),
-            4: lambda: CondensationChecker(),
-            5: lambda: RestrictionMap(),
-            6: lambda: CampingGuide(),
-            7: lambda: SettingsPage(self.save_path),
+            4: lambda: RestrictionMap(),
+            5: lambda: CampingGuide(),
+            6: lambda: SettingsPage(self.save_path),
         }
-        for _ in range(1, 8):
+        for _ in range(1, 7):
             placeholder = QWidget()
             placeholder.setObjectName("pagePlaceholder")
             self.stack.addWidget(placeholder)
@@ -3629,7 +3892,7 @@ class MainWindow(QMainWindow):
         brand.setObjectName("brand")
         top.addWidget(brand)
         top.addStretch(1)
-        ver = QLabel("VERSION 0.1.2")
+        ver = QLabel(f"VERSION {VERSION.lstrip('v')}")
         ver.setObjectName("versionTag")
         top.addWidget(ver)
         layout.addLayout(top)
